@@ -25,6 +25,7 @@ router.delete("/:id/categories/:categoryId/teams/:teamId", controller.deleteTeam
 
 router.post("/:id/categories/:categoryId/bracket", controller.generateBracket);
 router.get("/:id/categories/:categoryId/bracket", controller.getBracket);
+router.get("/:id/categories/:categoryId/ranking", controller.getRanking);
 
 router.post("/:id/categories/:categoryId/matches/:matchId/result", controller.recordResult);
 router.delete("/:id/categories/:categoryId/matches/:matchId/result", controller.clearResult);

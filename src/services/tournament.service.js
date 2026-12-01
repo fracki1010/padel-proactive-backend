@@ -15,6 +15,7 @@ const FixedBooking = require('../models/fixedBooking.model');
 const SlotLock = require('../models/slotLock.model');
 const User = require('../models/user.model');
 const { applyPlayers } = require('./tournamentPlayers');
+const { computeCategoryRanking } = require('./tournamentRanking');
 const { normalizePhone } = require('../utils/identityNormalization');
 
 // Club-scoped client lookups for the player rules (spec R1–R2). Tenant-scoped
@@ -775,6 +776,17 @@ async function getCategoryBracket({ companyId, tournamentId, categoryId }) {
   return ok(200, toBracketResponse(matches, parent.category.bracketSize || null));
 }
 
+// Ranking is derived from played matches on each read; see tournamentRanking.js.
+async function getCategoryRanking({ companyId, tournamentId, categoryId }) {
+  const parent = await ensureCategory(companyId, tournamentId, categoryId);
+  if (parent.error) return parent.error;
+  const [teams, matches] = await Promise.all([
+    TournamentTeam.find({ companyId, tournament: tournamentId, category: categoryId }),
+    TournamentMatch.find({ companyId, tournament: tournamentId, category: categoryId, status: 'played' }),
+  ]);
+  return ok(200, computeCategoryRanking({ teams, matches }));
+}
+
 const RESULT_LOCKED = 'El torneo está finalizado o cancelado; no admite cambios de resultados.';
 
 async function recordResult({ companyId, tournamentId, categoryId, matchId, scoreA, scoreB }) {
@@ -1045,6 +1057,7 @@ module.exports = {
   deleteTeam,
   generateCategoryBracket,
   getCategoryBracket,
+  getCategoryRanking,
   recordResult,
   editResult,
   clearResult,

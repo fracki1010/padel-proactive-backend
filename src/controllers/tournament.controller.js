@@ -172,6 +172,14 @@ const getBracket = withCompany((req, companyId) =>
   }),
 );
 
+const getRanking = withCompany((req, companyId) =>
+  service.getCategoryRanking({
+    companyId,
+    tournamentId: req.params.id,
+    categoryId: req.params.categoryId,
+  }),
+);
+
 const recordResult = withCompany((req, companyId) =>
   service.recordResult({
     companyId,
@@ -235,6 +243,7 @@ module.exports = {
   deleteTeam,
   generateBracket,
   getBracket,
+  getRanking,
   recordResult,
   editResult,
   clearResult,
