@@ -1,15 +1,16 @@
 #!/bin/sh
-# gitleaks pre-commit hook — block commits containing secrets.
-# Warns (does not block) when the gitleaks binary is not installed.
+# Automatic quality gate (constitution Q1, Q2, S2): secret scan, lint, unit tests.
+# Blocks the commit on failure.
 
 if ! command -v gitleaks >/dev/null 2>&1; then
   echo "gitleaks: warning: gitleaks not installed - skipping staged secret scan" >&2
-  exit 0
-fi
-
-if ! gitleaks protect --staged --redact; then
+elif ! gitleaks protect --staged --redact; then
   echo "gitleaks: ERROR: secrets detected in staged changes - commit blocked" >&2
   exit 1
 fi
 
+npm run lint --silent || { echo "gate: lint failed - commit blocked" >&2; exit 1; }
+# api-sections-16-17-18 needs a live server on :3000, so it stays out of the automatic gate.
+files=$(find src/tests -name '*.test.js' ! -name 'api-sections-16-17-18.test.js' | sort)
+node --test $files || { echo "gate: unit tests failed - commit blocked" >&2; exit 1; }
 exit 0
