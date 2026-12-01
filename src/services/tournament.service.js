@@ -554,7 +554,8 @@ async function createTeam({ companyId, tournamentId, categoryId, input }) {
     return fail(409, 'La categoría alcanzó el máximo de parejas.');
   }
 
-  const name = data.name || `${data.player1Name} / ${data.player2Name}`;
+  // The name comes from the resolved players, never from the typed payload.
+  const name = `${data.player1Name} / ${data.player2Name}`;
   if (active.some((team) => normalizeName(team.name) === normalizeName(name))) {
     return fail(400, 'Ya existe una pareja con ese nombre en la categoría.');
   }
@@ -594,6 +595,11 @@ async function updateTeam({ companyId, tournamentId, categoryId, teamId, input }
   });
   if (players.error) return fail(400, players.error);
   Object.assign(data, players.data);
+  // Keep the team name in sync when the players change; other edits keep their name.
+  if (data.player1Name !== undefined || data.player2Name !== undefined) {
+    const merged = { ...plain(parent.team), ...data };
+    data.name = `${merged.player1Name} / ${merged.player2Name}`;
+  }
 
   // Only an actual membership change (withdraw / restore) touches the bracket.
   // Player metadata edits stay valid after play and must not stale the bracket.

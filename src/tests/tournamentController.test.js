@@ -540,6 +540,26 @@ test('withdrawal frees capacity and is refused after a recorded result', async (
   assert.equal(state.teams[0].status, 'registered');
 });
 
+test('team name comes from the resolved players, not from the typed name', async () => {
+  resetState();
+  state.users.push(
+    { _id: 'user-ana', companyId: COMPANY_A, name: 'Ana', phoneNumber: '5491100000001' },
+    { _id: 'user-beto', companyId: COMPANY_A, name: 'Beto', phoneNumber: '5491100000002' },
+  );
+  const params = { id: TOURNAMENT_A, categoryId: CATEGORY_A };
+  const body = {
+    name: 'Escrito a mano',
+    player1Name: 'Tipeado Uno',
+    player1Phone: '1100000001',
+    player2Name: 'Tipeado Dos',
+    player2Phone: '1100000002',
+  };
+  const created = await call(controller.createTeam, adminReq(COMPANY_A, { params, body }));
+  assert.equal(created.statusCode, 201);
+  assert.equal(state.teams[0].name, 'Ana / Beto');
+  assert.equal(state.teams[0].player1Name, 'Ana');
+});
+
 test('duplicate team seeds are rejected on create and update (TT-R4)', async () => {
   resetState();
   const params = { id: TOURNAMENT_A, categoryId: CATEGORY_A };
