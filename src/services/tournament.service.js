@@ -1062,4 +1062,5 @@ module.exports = {
   editResult,
   clearResult,
   scheduleMatch,
+  toBracketResponse,
 };

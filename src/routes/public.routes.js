@@ -16,6 +16,9 @@ const {
   getMyBookings,
   cancelMyBooking,
   createPaymentLink,
+  getPublicTournaments,
+  getPublicTournament,
+  getPublicRanking,
 } = require("../controllers/public.controller");
 const { protectClient } = require("../middleware/clientAuth.middleware");
 const { createRateLimiter } = require("../middleware/rateLimit.middleware");
@@ -47,6 +50,13 @@ router.get("/availability", getAvailability);
 // Bloqueo temporal de un turno mientras el cliente completa la reserva
 router.post("/slot-lock", slotLockRateLimit, acquireSlotLockHandler);
 router.delete("/slot-lock/:id", slotLockRateLimit, releaseSlotLockHandler);
+
+// Torneos del club (solo en curso o finalizados)
+router.get("/tournaments", getPublicTournaments);
+router.get("/tournaments/:id", getPublicTournament);
+
+// Ranking acumulado de jugadores del club
+router.get("/ranking", getPublicRanking);
 
 // Avisos vigentes del club (público)
 router.get("/announcements", getAnnouncements);

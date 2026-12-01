@@ -1538,3 +1538,54 @@ module.exports = {
   cancelMyBooking,
   createPaymentLink,
 };
+
+// ── Public tournaments (club page) ─────────────────────────────────────────
+const tournamentService = require("../services/publicTournament.service");
+
+const sendServiceResult = (res, result) =>
+  result.ok
+    ? res.json({ success: true, data: result.data })
+    : res.status(result.status).json({ success: false, error: result.error });
+
+const getPublicTournaments = async (req, res) => {
+  try {
+    const company = await resolveCompany(req.params.slug);
+    if (!company) return res.status(404).json({ success: false, error: "Club no encontrado" });
+    const data = await tournamentService.listPublicTournaments({ companyId: company._id });
+    return res.json({ success: true, data });
+  } catch (err) {
+    console.error("[public tournaments] unexpected error", err);
+    return res.status(500).json({ success: false, error: "Error interno del servidor" });
+  }
+};
+
+const getPublicTournament = async (req, res) => {
+  try {
+    const company = await resolveCompany(req.params.slug);
+    if (!company) return res.status(404).json({ success: false, error: "Club no encontrado" });
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(404).json({ success: false, error: "Torneo no encontrado" });
+    }
+    const result = await tournamentService.getPublicTournament({ companyId: company._id, id: req.params.id });
+    return sendServiceResult(res, result);
+  } catch (err) {
+    console.error("[public tournament] unexpected error", err);
+    return res.status(500).json({ success: false, error: "Error interno del servidor" });
+  }
+};
+
+const getPublicRanking = async (req, res) => {
+  try {
+    const company = await resolveCompany(req.params.slug);
+    if (!company) return res.status(404).json({ success: false, error: "Club no encontrado" });
+    const result = await tournamentService.getClubRanking({ companyId: company._id });
+    return sendServiceResult(res, result);
+  } catch (err) {
+    console.error("[public ranking] unexpected error", err);
+    return res.status(500).json({ success: false, error: "Error interno del servidor" });
+  }
+};
+
+module.exports.getPublicTournaments = getPublicTournaments;
+module.exports.getPublicTournament = getPublicTournament;
+module.exports.getPublicRanking = getPublicRanking;
