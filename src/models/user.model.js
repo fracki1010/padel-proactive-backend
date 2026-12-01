@@ -74,6 +74,14 @@ const userSchema = new mongoose.Schema(
       enum: ["whatsapp", "sistema", "google"],
       default: "sistema",
     },
+    // Tournament totals. Updated when a tournament match is closed; the rank
+    // position is computed at query time from rankingPoints, never stored.
+    tournamentStats: {
+      matchesPlayed: { type: Number, default: 0, min: 0 },
+      matchesWon: { type: Number, default: 0, min: 0 },
+      matchesLost: { type: Number, default: 0, min: 0 },
+      rankingPoints: { type: Number, default: 0, min: 0 },
+    },
   },
   {
     timestamps: true,
