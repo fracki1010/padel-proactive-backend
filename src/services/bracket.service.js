@@ -217,7 +217,8 @@ function applyWinner({ matches, round, position, winner } = {}) {
     return { matches, errors: ['El partido debe estar listo para registrar un resultado.'] };
   }
 
-  const next = matches.map((item) => ({ ...item }));
+  // Mongoose documents keep round/position as getters, which a spread drops.
+  const next = matches.map((item) => (typeof item.toObject === 'function' ? item.toObject() : { ...item }));
   next[index] = { ...next[index], winner, status: 'played' };
   const target = nextRoundTarget({ round, position });
   const targetIndex = next.findIndex(
