@@ -560,6 +560,42 @@ test('team name comes from the resolved players, not from the typed name', async
   assert.equal(state.teams[0].player1Name, 'Ana');
 });
 
+test('editing a player re-derives the team name, and a status-only edit keeps it', async () => {
+  resetState();
+  state.users.push(
+    { _id: 'user-ana', companyId: COMPANY_A, name: 'Ana', phoneNumber: '5491100000001' },
+    { _id: 'user-beto', companyId: COMPANY_A, name: 'Beto', phoneNumber: '5491100000002' },
+  );
+  state.teams.push({
+    _id: TEAM_1,
+    companyId: COMPANY_A,
+    tournament: TOURNAMENT_A,
+    category: CATEGORY_A,
+    name: 'Ana / Tipeado Dos',
+    player1UserId: 'user-ana',
+    player1Name: 'Ana',
+    player1Phone: '5491100000001',
+    player2Name: 'Tipeado Dos',
+    status: 'registered',
+  });
+  const params = { id: TOURNAMENT_A, categoryId: CATEGORY_A, teamId: TEAM_1 };
+
+  const relinked = await call(
+    controller.updateTeam,
+    adminReq(COMPANY_A, { params, body: { player2Phone: '1100000002' } }),
+  );
+  assert.equal(relinked.statusCode, 200);
+  assert.equal(state.teams[0].player2UserId, 'user-beto');
+  assert.equal(state.teams[0].name, 'Ana / Beto');
+
+  const withdrawn = await call(
+    controller.updateTeam,
+    adminReq(COMPANY_A, { params, body: { status: 'withdrawn' } }),
+  );
+  assert.equal(withdrawn.statusCode, 200);
+  assert.equal(state.teams[0].name, 'Ana / Beto');
+});
+
 test('duplicate team seeds are rejected on create and update (TT-R4)', async () => {
   resetState();
   const params = { id: TOURNAMENT_A, categoryId: CATEGORY_A };
