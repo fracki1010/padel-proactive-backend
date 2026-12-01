@@ -13,7 +13,17 @@ const TimeSlot = require('../models/timeSlot.model');
 const Booking = require('../models/booking.model');
 const FixedBooking = require('../models/fixedBooking.model');
 const SlotLock = require('../models/slotLock.model');
+const User = require('../models/user.model');
+const { applyPlayers } = require('./tournamentPlayers');
 const { normalizePhone } = require('../utils/identityNormalization');
+
+// Club-scoped client lookups for the player rules (spec R1–R2). Tenant-scoped
+// so a player can never link to a client of another club.
+// A phone is unique per club (partial index on users), so one match is enough.
+const playerLookups = (companyId) => ({
+  findUserById: (id) => User.findOne({ _id: id, companyId }),
+  findUsersByPhones: (candidates) => User.find({ companyId, phoneNumber: { $in: candidates } }),
+});
 const {
   findActivationConflicts,
   getBlockedCourtsForDate,
@@ -531,6 +541,9 @@ async function createTeam({ companyId, tournamentId, categoryId, input }) {
   if (parent.error) return parent.error;
   const { data, errors } = validateTeamInput(input);
   if (errors.length) return fail(400, errors[0]);
+  const players = await applyPlayers({ input: data, lookups: playerLookups(companyId) });
+  if (players.error) return fail(400, players.error);
+  Object.assign(data, players.data);
   if (await categoryFrozen(companyId, categoryId)) return fail(409, FROZEN_BRACKET);
 
   const teams = await TournamentTeam.find({ companyId, tournament: tournamentId, category: categoryId });
@@ -574,6 +587,13 @@ async function updateTeam({ companyId, tournamentId, categoryId, teamId, input }
   if (parent.error) return parent.error;
   const { data, errors } = validateTeamInput(input, { partial: true });
   if (errors.length) return fail(400, errors[0]);
+  const players = await applyPlayers({
+    input: data,
+    current: plain(parent.team),
+    lookups: playerLookups(companyId),
+  });
+  if (players.error) return fail(400, players.error);
+  Object.assign(data, players.data);
 
   // Only an actual membership change (withdraw / restore) touches the bracket.
   // Player metadata edits stay valid after play and must not stale the bracket.

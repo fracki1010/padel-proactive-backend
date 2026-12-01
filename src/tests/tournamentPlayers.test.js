@@ -6,7 +6,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { resolvePlayers } = require('../services/tournamentPlayers');
+const { resolvePlayers, applyPlayers } = require('../services/tournamentPlayers');
 
 const club = (overrides = {}) => ({
   _id: 'u-ana',
@@ -112,4 +112,58 @@ test('each player is resolved independently', async () => {
   });
   assert.equal(data.player1UserId, 'u-ana');
   assert.equal(data.player2UserId, 'u-bruno');
+});
+
+// ── applyPlayers: create and update payloads ─────────────────────────────────
+
+test('applyPlayers on create links by phone and keeps the other input fields', async () => {
+  const { data, error } = await applyPlayers({
+    input: { ...base, name: 'Dupla', player1Name: 'Tipeado', player1Phone: '1155551234' },
+    lookups: lookupsFor([club()]),
+  });
+  assert.equal(error, null);
+  assert.equal(data.name, 'Dupla');
+  assert.equal(data.player1UserId, 'u-ana');
+  assert.equal(data.player1Name, 'Ana Pérez');
+});
+
+test('applyPlayers on update that does not touch players runs no lookup', async () => {
+  let called = false;
+  const lookups = {
+    findUserById: async () => { called = true; return null; },
+    findUsersByPhones: async () => { called = true; return []; },
+  };
+  const input = { status: 'withdrawn' };
+  const { data, error } = await applyPlayers({ input, current: { ...base, player1UserId: 'u-ana' }, lookups });
+  assert.equal(error, null);
+  assert.deepEqual(data, input);
+  assert.equal(called, false);
+});
+
+test('applyPlayers on update refreshes a linked player from the client', async () => {
+  const { data } = await applyPlayers({
+    input: { player1Name: 'Nombre viejo' },
+    current: { ...base, player1UserId: 'u-ana', player1Name: 'Ana P.', player1Phone: '000' },
+    lookups: lookupsFor([club()]),
+  });
+  assert.equal(data.player1Name, 'Ana Pérez');
+  assert.equal(data.player1Phone, '541155551234');
+});
+
+test('applyPlayers with a null link relinks when the phone matches a client (decision: UI clears the phone on unlink)', async () => {
+  const { data } = await applyPlayers({
+    input: { player1UserId: null, player1Phone: '1155551234' },
+    current: { ...base, player1UserId: 'u-ana' },
+    lookups: lookupsFor([club()]),
+  });
+  assert.equal(data.player1UserId, 'u-ana');
+});
+
+test('applyPlayers propagates a link to a client outside the club as an error', async () => {
+  const { data, error } = await applyPlayers({
+    input: { ...base, name: 'Dupla', player1UserId: 'u-other' },
+    lookups: lookupsFor([club()]),
+  });
+  assert.equal(data, null);
+  assert.equal(error, 'Jugador no encontrado en el club.');
 });

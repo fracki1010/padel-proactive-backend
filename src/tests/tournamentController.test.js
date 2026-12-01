@@ -35,10 +35,12 @@ const state = {
   bookings: [],
   fixedTurns: [],
   slotLocks: [],
+  users: [],
   nextId: 1,
 };
 
 const resetState = () => {
+  state.users = [];
   state.tournaments = [
     {
       _id: TOURNAMENT_A,
@@ -174,6 +176,7 @@ for (const [path, key] of [
   ['../models/booking.model', 'bookings'],
   ['../models/fixedBooking.model', 'fixedTurns'],
   ['../models/slotLock.model', 'slotLocks'],
+  ['../models/user.model', 'users'],
 ]) {
   stubModule(path, createModel(key));
 }
@@ -888,6 +891,14 @@ test('player identity matches by userId alone when present', async () => {
   const user3 = hexId(0xa13);
   const user4 = hexId(0xa14);
   const user5 = hexId(0xa15);
+  // Player links must point at real clients of the club (spec R1).
+  state.users.push(
+    { _id: user1, companyId: COMPANY_A, name: 'Ana', phoneNumber: '5491100000001' },
+    { _id: user2, companyId: COMPANY_A, name: 'Beto', phoneNumber: '5491100000002' },
+    { _id: user3, companyId: COMPANY_A, name: 'Caro', phoneNumber: '5491100000003' },
+    { _id: user4, companyId: COMPANY_A, name: 'Dani', phoneNumber: '5491100000004' },
+    { _id: user5, companyId: COMPANY_A, name: 'Eli', phoneNumber: '5491100000005' },
+  );
 
   const first = await call(
     controller.createTeam,

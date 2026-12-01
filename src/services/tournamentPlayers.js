@@ -53,4 +53,26 @@ const resolvePlayers = async ({ data, lookups }) => {
   return { data: resolved, error: null };
 };
 
-module.exports = { resolvePlayers };
+const PLAYER_KEYS = [
+  'player1UserId', 'player1Name', 'player1Phone',
+  'player2UserId', 'player2Name', 'player2Phone',
+];
+
+const touchesPlayers = (input) => Object.keys(input).some((key) => PLAYER_KEYS.includes(key));
+
+// Applies the rules to a create or update payload. On update (`current` set),
+// a payload that does not touch players, like a withdraw, is returned as is.
+const applyPlayers = async ({ input, current = null, lookups }) => {
+  if (current && !touchesPlayers(input)) return { data: input, error: null };
+
+  const { data, error } = await resolvePlayers({ data: { ...(current || {}), ...input }, lookups });
+  if (error) return { data: null, error };
+
+  const patch = {};
+  for (const key of PLAYER_KEYS) {
+    if (data[key] !== undefined) patch[key] = data[key];
+  }
+  return { data: { ...input, ...patch }, error: null };
+};
+
+module.exports = { resolvePlayers, applyPlayers };
