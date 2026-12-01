@@ -74,6 +74,22 @@ const userSchema = new mongoose.Schema(
       enum: ["whatsapp", "sistema", "google"],
       default: "sistema",
     },
+    // Personal data captured at client creation. All optional so existing clients stay valid.
+    email: {
+      type: String,
+      trim: true,
+      lowercase: true,
+      default: "",
+    },
+    birthDate: {
+      type: Date,
+      default: null,
+    },
+    gender: {
+      type: String,
+      enum: ["femenino", "masculino", "otro", ""],
+      default: "",
+    },
     // Tournament totals. Updated when a tournament match is closed; the rank
     // position is computed at query time from rankingPoints, never stored.
     tournamentStats: {

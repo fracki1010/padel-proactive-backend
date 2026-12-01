@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const { validateClientPersonalData } = require("../utils/clientPersonalData");
 const User = require("../models/user.model");
 const ClientAccount = require("../models/clientAccount.model");
 const Booking = require("../models/booking.model");
@@ -210,6 +211,11 @@ const createUser = async (req, res) => {
   try {
     const companyId = resolveCompanyId(req);
     const phoneNumber = (req.body.phoneNumber || "").trim();
+
+    const personalDataError = validateClientPersonalData(req.body);
+    if (personalDataError) {
+      return res.status(400).json({ success: false, error: personalDataError });
+    }
 
     // Prevent duplicate clients: check if a user with this phone already exists
     if (phoneNumber) {
