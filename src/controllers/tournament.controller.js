@@ -244,6 +244,16 @@ const recordZoneResult = withCompany((req, companyId) =>
   }),
 );
 
+const setZoneDraw = withCompany((req, companyId) =>
+  schedule.setZoneDraw({
+    companyId,
+    tournamentId: req.params.id,
+    categoryId: req.params.categoryId,
+    zone: req.params.zone,
+    order: req.body?.order,
+  }),
+);
+
 const generatePlayoff = withCompany((req, companyId) =>
   schedule.generatePlayoff({ companyId, tournamentId: req.params.id, categoryId: req.params.categoryId }),
 );
@@ -275,6 +285,7 @@ module.exports = {
   generateZones,
   getZones,
   recordZoneResult,
+  setZoneDraw,
   generatePlayoff,
   proposeSchedule,
   confirmScheduledMatch,

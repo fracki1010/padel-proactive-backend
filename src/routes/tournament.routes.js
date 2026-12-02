@@ -40,6 +40,7 @@ router.put("/:id/categories/:categoryId/matches/:matchId/schedule", controller.s
 router.post("/:id/categories/:categoryId/zones", controller.generateZones);
 router.get("/:id/categories/:categoryId/zones", controller.getZones);
 router.post("/:id/categories/:categoryId/zone-matches/:matchId/result", controller.recordZoneResult);
+router.post("/:id/categories/:categoryId/zones/:zone/draw", controller.setZoneDraw);
 router.post("/:id/categories/:categoryId/playoff", controller.generatePlayoff);
 router.post("/:id/schedule/propose", controller.proposeSchedule);
 router.post("/:id/schedule/:kind/:matchId/confirm", controller.confirmScheduledMatch);

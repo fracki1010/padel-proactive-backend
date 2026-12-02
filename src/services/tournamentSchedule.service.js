@@ -144,10 +144,12 @@ const conflictsWith = (slots, candidate) =>
 
 // Standings per zone, built from played zone matches.
 const zoneStandingsOf = async (companyId, tournamentId, categoryId) => {
-  const [matches, teams] = await Promise.all([
+  const [matches, teams, category] = await Promise.all([
     TournamentZoneMatch.find({ companyId, tournament: tournamentId, category: categoryId }).sort({ zone: 1, _id: 1 }).lean(),
     TournamentTeam.find({ companyId, tournament: tournamentId, category: categoryId, status: 'registered' }).select('name').lean(),
+    TournamentCategory.findOne({ _id: categoryId, companyId }).select('zoneDraws').lean(),
   ]);
+  const draws = category?.zoneDraws || {};
   const names = new Map(teams.map((team) => [String(team._id), team.name]));
 
   const zones = new Map();
@@ -172,7 +174,7 @@ const zoneStandingsOf = async (companyId, tournamentId, categoryId) => {
   }
 
   return [...zones.entries()].map(([name, zone]) => {
-    const rows = computeZoneStandings([...zone.teamIds], zone.results).map((row, index) => ({
+    const rows = computeZoneStandings([...zone.teamIds], zone.results, draws[name] || []).map((row, index) => ({
       ...row,
       teamName: names.get(row.teamId) || 'Por definir',
       position: index + 1,
@@ -180,6 +182,32 @@ const zoneStandingsOf = async (companyId, tournamentId, categoryId) => {
     return { name, complete: zone.played === zone.total, standings: rows };
   });
 };
+
+// Admin records the manual draw order for one zone. Only zone letters A to Z,
+// only teams of that zone, and never after the playoff has been built.
+async function setZoneDraw({ companyId, tournamentId, categoryId, zone, order }) {
+  const tournament = await loadTournament(companyId, tournamentId);
+  if (!tournament) return fail(404, 'Torneo no encontrado.');
+  const category = await loadCategory(companyId, tournamentId, categoryId);
+  if (!category) return fail(404, 'Categoría no encontrada.');
+  if (tournament.status !== 'in_progress') return fail(409, 'El torneo debe estar en curso para registrar un sorteo.');
+  if (await TournamentMatch.exists({ companyId, category: categoryId })) {
+    return fail(409, 'La llave ya está armada; el sorteo quedó cerrado.');
+  }
+  if (!/^[A-Z]$/.test(String(zone))) return fail(400, 'La zona debe ser una letra de la A a la Z.');
+
+  const standings = await zoneStandingsOf(companyId, tournamentId, categoryId);
+  const target = standings.find((item) => item.name === zone);
+  if (!target) return fail(404, 'Zona no encontrada.');
+  const zoneTeams = new Set(target.standings.map((row) => row.teamId));
+  const ids = Array.isArray(order) ? order.map(String) : [];
+  if (ids.length < 2 || new Set(ids).size !== ids.length || !ids.every((id) => zoneTeams.has(id))) {
+    return fail(400, 'El orden del sorteo debe listar parejas distintas de esa zona.');
+  }
+
+  await TournamentCategory.updateOne({ _id: categoryId, companyId }, { $set: { [`zoneDraws.${zone}`]: ids } });
+  return ok(200, { zone, order: ids });
+}
 
 // T8 — generate zones from the registered teams of one category.
 async function generateZones({ companyId, tournamentId, categoryId }) {
@@ -486,6 +514,7 @@ module.exports = {
   generateZones,
   getZones,
   recordZoneResult,
+  setZoneDraw,
   generatePlayoff,
   listMyPairs,
   saveMyAvailability,

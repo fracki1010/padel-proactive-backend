@@ -31,6 +31,9 @@ const tournamentCategorySchema = new mongoose.Schema(
     // scheduling stay blocked until the bracket is regenerated.
     bracketStale: { type: Boolean, default: false },
     status: { type: String, enum: ["draft", "active", "completed"], default: "draft" },
+    // Manual draw per zone: the admin's order for teams that tie on every criterion.
+    // Keys are zone letters, values are team ids in order.
+    zoneDraws: { type: Map, of: [String], default: undefined },
   },
   { timestamps: true },
 );

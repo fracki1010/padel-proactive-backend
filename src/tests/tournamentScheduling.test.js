@@ -269,3 +269,36 @@ test('a pair is owned by a client whose normalized phone matches one of its play
 test('an empty phone never owns a pair', () => {
   assert.equal(pairOwnsPhone('', ['', '']), false);
 });
+
+// Manual draw: the admin orders a tied group. It resolves the tie only when it
+// covers every member of that group.
+test('a manual draw order resolves a tie that covers the whole tied group', () => {
+  const results = [
+    result('x', 'y', 'x', 2, 0),
+    result('y', 'z', 'y', 2, 0),
+    result('z', 'x', 'z', 2, 0),
+  ];
+  const rows = computeZoneStandings(['x', 'y', 'z'], results, ['z', 'x', 'y']);
+  assert.deepEqual(rows.map((row) => row.teamId), ['z', 'x', 'y']);
+  assert.ok(rows.every((row) => row.needsDraw === false));
+});
+
+test('a manual draw order that leaves one tied team out does not resolve the tie', () => {
+  const results = [
+    result('x', 'y', 'x', 2, 0),
+    result('y', 'z', 'y', 2, 0),
+    result('z', 'x', 'z', 2, 0),
+  ];
+  const rows = computeZoneStandings(['x', 'y', 'z'], results, ['z', 'x']);
+  assert.ok(rows.every((row) => row.needsDraw === true));
+});
+
+test('a manual draw order never overrides a difference that already separates the teams', () => {
+  const rows = computeZoneStandings(['x', 'y', 'z'], [
+    result('x', 'y', 'x', 2, 0),
+    result('y', 'z', 'y', 2, 1),
+    result('z', 'x', 'z', 2, 1),
+  ], ['y', 'x', 'z']);
+  // Set differences: x +1, z 0, y -1. The draw order must not reorder them.
+  assert.deepEqual(rows.map((row) => row.teamId), ['x', 'z', 'y']);
+});

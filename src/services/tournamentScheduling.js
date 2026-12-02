@@ -51,7 +51,10 @@ const buildZoneFixtures = (teamIds, zoneCount) => {
 
 // T2 — standings. Order: wins, set difference, game difference (only when every
 // result carries game scores). A row that still ties with another needs a draw.
-const computeZoneStandings = (teamIds, results) => {
+// `drawOrder` is the admin's manual order for tied teams. It only breaks ties
+// that no criterion separates, and it resolves a tie only when it covers every
+// member of that tied group.
+const computeZoneStandings = (teamIds, results, drawOrder = []) => {
   const rows = new Map(
     teamIds.map((teamId) => [
       teamId,
@@ -101,19 +104,34 @@ const computeZoneStandings = (teamIds, results) => {
     gameDiff: row.gamesKnown ? row.gamesWon - row.gamesLost : null,
   }));
 
+  const drawIndex = (teamId) => drawOrder.indexOf(teamId);
   standings.sort((x, y) => {
     if (x.wins !== y.wins) return y.wins - x.wins;
     if (x.setDiff !== y.setDiff) return y.setDiff - x.setDiff;
     if (x.gameDiff !== null && y.gameDiff !== null && x.gameDiff !== y.gameDiff) {
       return y.gameDiff - x.gameDiff;
     }
+    const xDraw = drawIndex(x.teamId);
+    const yDraw = drawIndex(y.teamId);
+    if (xDraw !== -1 && yDraw !== -1) return xDraw - yDraw;
     return 0;
   });
 
   const tieKey = (row) => `${row.wins}|${row.setDiff}|${row.gameDiff}`;
-  const counts = new Map();
-  for (const row of standings) counts.set(tieKey(row), (counts.get(tieKey(row)) || 0) + 1);
-  return standings.map((row) => ({ ...row, needsDraw: counts.get(tieKey(row)) > 1 }));
+  const groups = new Map();
+  for (const row of standings) {
+    if (!groups.has(tieKey(row))) groups.set(tieKey(row), []);
+    groups.get(tieKey(row)).push(row.teamId);
+  }
+  const resolved = (key) => {
+    const members = groups.get(key);
+    return members.length > 1 && members.every((teamId) => drawIndex(teamId) !== -1);
+  };
+  return standings.map((row) => {
+    const key = tieKey(row);
+    const tied = groups.get(key).length > 1;
+    return { ...row, needsDraw: tied && !resolved(key) };
+  });
 };
 
 // T3 — playoff crossings. Only the eight-team playoff of four zones is defined.
