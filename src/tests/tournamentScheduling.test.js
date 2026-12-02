@@ -302,3 +302,31 @@ test('a manual draw order never overrides a difference that already separates th
   // Set differences: x +1, z 0, y -1. The draw order must not reorder them.
   assert.deepEqual(rows.map((row) => row.teamId), ['x', 'z', 'y']);
 });
+
+test('the club day window spans its active slots, with 00:00 read as midnight', () => {
+  const { clubDayWindow } = require('../services/tournamentScheduling');
+  assert.deepEqual(clubDayWindow([{ startTime: '16:00', endTime: '17:30' }, { startTime: '20:00', endTime: '00:00' }]), { start: '16:00', end: '24:00' });
+  assert.equal(clubDayWindow([]), null);
+});
+
+test('free time is the window minus the blocks, per tournament date', () => {
+  const { freeFromBlocks } = require('../services/tournamentScheduling');
+  const window = { start: '16:00', end: '24:00' };
+  const day = '2026-12-02';
+  assert.deepEqual(freeFromBlocks([day], window, []), [{ date: day, start: '16:00', end: '24:00' }]);
+  assert.deepEqual(
+    freeFromBlocks([day], window, [{ date: day, start: '17:00', end: '18:00' }, { date: day, start: '23:00', end: '23:30' }]),
+    [
+      { date: day, start: '16:00', end: '17:00' },
+      { date: day, start: '18:00', end: '23:00' },
+      { date: day, start: '23:30', end: '24:00' },
+    ],
+  );
+  // Overlapping blocks merge, and a block before the window changes nothing inside it.
+  assert.deepEqual(
+    freeFromBlocks([day], window, [{ date: day, start: '15:00', end: '16:30' }, { date: day, start: '16:00', end: '17:00' }]),
+    [{ date: day, start: '17:00', end: '24:00' }],
+  );
+  assert.deepEqual(freeFromBlocks(['2026-12-03'], window, [{ date: day, start: '16:00', end: '24:00' }]), [{ date: '2026-12-03', start: '16:00', end: '24:00' }]);
+});
+

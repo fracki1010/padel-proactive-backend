@@ -25,7 +25,10 @@ const {
   proposeSchedule,
   validateAvailabilityRanges,
   pairOwnsPhone,
+  clubDayWindow,
+  freeFromBlocks,
 } = require('./tournamentScheduling');
+const Court = require('../models/court.model');
 
 const OBJECT_ID = /^[0-9a-fA-F]{24}$/;
 const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -285,9 +288,77 @@ async function recordZoneResult({ companyId, tournamentId, categoryId, matchId, 
   return ok(200, updated);
 }
 
-async function getAvailabilityOf(companyId, tournamentId, teamIds) {
-  const records = await TournamentAvailability.find({ companyId, tournament: tournamentId, team: { $in: teamIds } }).lean();
-  return new Map(records.map((record) => [String(record.team), record.ranges.map((range) => ({ date: range.date, start: range.start, end: range.end }))]));
+// Which player slot (1 or 2) the client's phone belongs to in this pair.
+const mySlot = (phone, team) => (normalizePhone(team.player1Phone) === phone ? 1 : 2);
+
+// Phase label for a playoff round, the same reading the public schedule uses.
+const playoffPhase = (round, bracketSize) => {
+  const total = Math.log2(bracketSize || 1);
+  if (round === total) return 'Final';
+  if (round === total - 1) return 'Semifinal';
+  if (round === total - 2) return 'Cuartos de final';
+  return `Ronda ${round}`;
+};
+
+// Scheduled (proposed or confirmed) matches that involve the given pairs.
+async function matchesOfTeams(companyId, tournamentId, teamIds) {
+  const filter = {
+    companyId,
+    tournament: tournamentId,
+    scheduleStatus: { $in: ['proposed', 'confirmed'] },
+    $or: [{ teamA: { $in: teamIds } }, { teamB: { $in: teamIds } }],
+  };
+  const [zone, playoff] = await Promise.all([
+    TournamentZoneMatch.find(filter).lean(),
+    TournamentMatch.find(filter).lean(),
+  ]);
+  const categories = await TournamentCategory.find({ companyId, _id: { $in: playoff.map((match) => match.category) } })
+    .select('bracketSize')
+    .lean();
+  const bracketOf = new Map(categories.map((category) => [String(category._id), category.bracketSize]));
+  const shape = (match, phase) => ({
+    id: String(match._id),
+    phase,
+    teamA: String(match.teamA),
+    teamB: String(match.teamB),
+    date: match.date,
+    startTime: match.startTime,
+    endTime: match.endTime,
+    court: match.court ? String(match.court) : null,
+    scheduleStatus: match.scheduleStatus,
+  });
+  return [
+    ...zone.map((match) => shape(match, `Zona ${match.zone}`)),
+    ...playoff.map((match) => shape(match, playoffPhase(match.round, bracketOf.get(String(match.category))))),
+  ];
+}
+
+// Free time of every pair that has both players' blocks saved: the intersection of
+// the two players' free time. A pair with a player who has not saved anything is
+// left out, so its matches stay pending.
+async function pairFreeRanges(companyId, tournament, teamIds) {
+  const filter = { companyId, tournament: tournament._id };
+  if (teamIds) filter.team = { $in: teamIds };
+  const [records, slots] = await Promise.all([
+    TournamentAvailability.find(filter).lean(),
+    TimeSlot.find({ companyId, isActive: true }).select('startTime endTime').lean(),
+  ]);
+  const window = clubDayWindow(slots);
+  if (!window) return new Map();
+
+  const dates = dayList(dateOnly(tournament.startDate), dateOnly(tournament.endDate));
+  const byTeam = new Map();
+  for (const record of records) {
+    const key = String(record.team);
+    if (!byTeam.has(key)) byTeam.set(key, {});
+    byTeam.get(key)[record.player] = freeFromBlocks(dates, window, record.ranges.map((range) => ({ date: range.date, start: range.start, end: range.end })));
+  }
+
+  const free = new Map();
+  for (const [teamId, players] of byTeam) {
+    if (players[1] && players[2]) free.set(teamId, intersectRanges(players[1], players[2]));
+  }
+  return free;
 }
 
 // T8 — playoff from the top two of every zone, in the reference crossings.
@@ -335,16 +406,48 @@ async function listMyPairs({ companyId, tournamentId, clientAccountId }) {
   const phone = normalizePhone(client?.phone || '');
   const teams = await TournamentTeam.find({ companyId, tournament: tournamentId, status: 'registered' }).select('name category player1Phone player2Phone').lean();
   const mine = teams.filter((team) => pairOwnsPhone(phone, [normalizePhone(team.player1Phone), normalizePhone(team.player2Phone)]));
-  const ranges = await getAvailabilityOf(companyId, tournamentId, mine.map((team) => team._id));
-  const categories = await TournamentCategory.find({ companyId, _id: { $in: mine.map((team) => team.category) } }).select('name').lean();
+  const mineIds = mine.map((team) => team._id);
+  const [records, slots, categories, matches, courts, teamNames] = await Promise.all([
+    TournamentAvailability.find({ companyId, tournament: tournamentId, team: { $in: mineIds } }).lean(),
+    TimeSlot.find({ companyId, isActive: true }).select('startTime endTime').lean(),
+    TournamentCategory.find({ companyId, _id: { $in: mine.map((team) => team.category) } }).select('name').lean(),
+    matchesOfTeams(companyId, tournamentId, mineIds),
+    Court.find({ companyId }).select('name').lean(),
+    TournamentTeam.find({ companyId, tournament: tournamentId }).select('name').lean(),
+  ]);
   const categoryName = new Map(categories.map((category) => [String(category._id), category.name]));
+  const courtName = new Map(courts.map((court) => [String(court._id), court.name]));
+  const nameOfTeam = new Map(teamNames.map((team) => [String(team._id), team.name]));
+
   return ok(200, {
-    pairs: mine.map((team) => ({
-      teamId: String(team._id),
-      name: team.name,
-      category: categoryName.get(String(team.category)) || '',
-      ranges: ranges.get(String(team._id)) || [],
-    })),
+    pairs: mine.map((team) => {
+      const teamId = String(team._id);
+      const slot = mySlot(phone, team);
+      const own = records.find((record) => String(record.team) === teamId && record.player === slot);
+      const partner = records.find((record) => String(record.team) === teamId && record.player === (slot === 1 ? 2 : 1));
+      return {
+        teamId,
+        name: team.name,
+        category: categoryName.get(String(team.category)) || '',
+        player: slot,
+        unavailable: own ? own.ranges.map((range) => ({ date: range.date, start: range.start, end: range.end })) : [],
+        ownSaved: Boolean(own),
+        partnerSaved: Boolean(partner),
+        clubWindow: clubDayWindow(slots),
+        matches: matches
+          .filter((match) => match.teamA === teamId || match.teamB === teamId)
+          .map((match) => ({
+            id: match.id,
+            phase: match.phase,
+            date: match.date,
+            startTime: match.startTime,
+            endTime: match.endTime,
+            court: courtName.get(match.court) || 'Cancha',
+            opponent: nameOfTeam.get(match.teamA === teamId ? match.teamB : match.teamA) || 'Por definir',
+            status: match.scheduleStatus,
+          })),
+      };
+    }),
     matchDurationMinutes: tournament.matchDurationMinutes,
   });
 }
@@ -370,12 +473,13 @@ async function saveMyAvailability({ companyId, tournamentId, clientAccountId, te
   });
   if (!validated.ok) return fail(400, validated.error);
 
+  const slot = mySlot(phone, team);
   await TournamentAvailability.findOneAndUpdate(
-    { companyId, tournament: tournamentId, team: team._id },
+    { companyId, tournament: tournamentId, team: team._id, player: slot },
     { ranges: validated.ranges },
     { upsert: true, new: true, runValidators: true },
   );
-  return ok(200, { teamId: String(team._id), ranges: validated.ranges });
+  return ok(200, { teamId: String(team._id), player: slot, unavailable: validated.ranges });
 }
 
 // Automatic proposal for every match that still lacks a confirmed time.
@@ -388,7 +492,7 @@ async function proposeForTournament({ companyId, tournamentId }) {
   const [zoneMatches, playoffMatches, availabilityRecords, occupancy] = await Promise.all([
     TournamentZoneMatch.find({ companyId, tournament: tournamentId, scheduleStatus: { $ne: 'confirmed' }, status: 'pending' }).sort({ zone: 1, _id: 1 }).lean(),
     TournamentMatch.find({ companyId, tournament: tournamentId, status: 'ready', scheduleStatus: { $ne: 'confirmed' } }).sort({ round: 1, position: 1 }).lean(),
-    TournamentAvailability.find({ companyId, tournament: tournamentId }).lean(),
+    pairFreeRanges(companyId, tournament),
     courtOccupancy(companyId, tournament),
   ]);
 
@@ -396,9 +500,7 @@ async function proposeForTournament({ companyId, tournamentId }) {
     ...zoneMatches.map((match) => ({ kind: 'zone', doc: match })),
     ...playoffMatches.map((match) => ({ kind: 'playoff', doc: match })),
   ];
-  const availability = Object.fromEntries(
-    availabilityRecords.map((record) => [String(record.team), record.ranges.map((range) => ({ date: range.date, start: range.start, end: range.end }))]),
-  );
+  const availability = Object.fromEntries(availabilityRecords);
 
   const results = proposeSchedule({
     matches: entries.map(({ kind, doc }) => ({ id: `${kind}:${doc._id}`, teamA: String(doc.teamA), teamB: String(doc.teamB) })),
@@ -492,8 +594,8 @@ async function pickMatchTime({ companyId, tournamentId, kind, matchId, input = {
     return fail(409, 'La cancha o una de las parejas ya está ocupada en ese horario.');
   }
 
-  const availability = await getAvailabilityOf(companyId, tournamentId, [doc.teamA, doc.teamB]);
-  const shared = intersectRanges(availability.get(String(doc.teamA)) || [], availability.get(String(doc.teamB)) || []);
+  const availability = await pairFreeRanges(companyId, tournament, [doc.teamA, doc.teamB]);
+  const shared = availability.get(String(doc.teamA)) || [];
   const covered = shared.some(
     (window) => window.date === date && toMinutes(window.start) <= toMinutes(startTime) && endMinutes <= toMinutes(window.end),
   );

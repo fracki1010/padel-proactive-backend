@@ -20,6 +20,7 @@ const TournamentCategory = require('../models/tournamentCategory.model');
 const TournamentTeam = require('../models/tournamentTeam.model');
 const TournamentMatch = require('../models/tournamentMatch.model');
 const TournamentZoneMatch = require('../models/tournamentZoneMatch.model');
+const TournamentAvailability = require('../models/tournamentAvailability.model');
 const ClientAccount = require('../models/clientAccount.model');
 const schedule = require('../services/tournamentSchedule.service');
 const publicTournament = require('../services/publicTournament.service');
@@ -61,18 +62,31 @@ const newTeam = (tournament, category, name, phone) =>
     player2Phone: `${phone}9`,
   });
 
-// Each pair is free 16:00 to 19:00 on the tournament day.
+// Both players of each pair save their availability with no blocks: free all day.
 const freeAllDay = (tournament, teams) =>
   Promise.all(
-    teams.map((team) =>
-      mongoose.connection.collection('tournamentavailabilities').insertOne({
-        companyId,
-        tournament: tournament._id,
-        team: team._id,
-        ranges: [{ date: DAY, start: '16:00', end: '19:00' }],
-      }),
+    teams.flatMap((team) =>
+      [1, 2].map((player) =>
+        mongoose.connection.collection('tournamentavailabilities').insertOne({
+          companyId,
+          tournament: tournament._id,
+          team: team._id,
+          player,
+          ranges: [],
+        }),
+      ),
     ),
   );
+
+// Saves the blocks one player does not work, as the player's own account would.
+const blockPlayer = (tournament, team, player, ranges) =>
+  mongoose.connection.collection('tournamentavailabilities').insertOne({
+    companyId,
+    tournament: tournament._id,
+    team: team._id,
+    player,
+    ranges,
+  });
 
 const phones = { t1: '5491100000001', t2: '5491100000002', t3: '5491100000003' };
 
@@ -83,6 +97,8 @@ before(async () => {
   companyId = company._id;
   court = await Court.create({ companyId, name: 'C1', isActive: true });
   slot = await TimeSlot.create({ companyId, startTime: '16:00', endTime: '17:30', label: '16:00', isActive: true, order: 1, price: 0 });
+  // The club day is 16:00 to 19:00 (two consecutive 90-minute matches).
+  await TimeSlot.create({ companyId, startTime: '17:30', endTime: '19:00', label: '17:30', isActive: true, order: 2, price: 0 });
 });
 
 after(async () => {
@@ -208,3 +224,58 @@ test('only confirmed matches reach the public schedule, labelled by phase', { sk
   assert.match(after.data.schedule[0].phase, /^Zona /);
   assert.equal(after.data.schedule[0].startTime, toConfirm.startTime);
 });
+
+test('a player block removes that time from the pair', { skip: SKIP }, async () => {
+  const { tournament, category } = await newTournament({ name: 'Copa bloqueos' });
+  const teams = await Promise.all([
+    newTeam(tournament, category, 'Bloq1', '5491100000021'),
+    newTeam(tournament, category, 'Bloq2', '5491100000022'),
+  ]);
+  const [mine, other] = teams;
+  await freeAllDay(tournament, teams);
+  // Player 1 of "mine" does not work the whole club day, so the pair has no time at all.
+  await TournamentAvailability.deleteOne({ companyId, tournament: tournament._id, team: mine._id, player: 1 });
+  await blockPlayer(tournament, mine, 1, [{ date: DAY, start: '16:00', end: '19:00' }]);
+  await schedule.generateZones({ companyId, tournamentId: tournament._id, categoryId: category._id });
+
+  const proposal = await schedule.proposeForTournament({ companyId, tournamentId: tournament._id });
+  assert.equal(proposal.ok, true, proposal.error);
+  assert.equal(proposal.data.proposed, 0);
+  assert.equal(proposal.data.pending.length, 1);
+  assert.equal(proposal.data.pending[0].reason, 'no_common_time');
+  assert.ok(other);
+});
+
+test('a pair with a player who saved nothing stays pending', { skip: SKIP }, async () => {
+  const { tournament, category } = await newTournament({ name: 'Copa sin carga' });
+  const [a, b] = await Promise.all([
+    newTeam(tournament, category, 'Sin1', '5491100000031'),
+    newTeam(tournament, category, 'Sin2', '5491100000032'),
+  ]);
+  await mongoose.connection.collection('tournamentavailabilities').insertOne({
+    companyId, tournament: tournament._id, team: a._id, player: 1, ranges: [],
+  });
+  await schedule.generateZones({ companyId, tournamentId: tournament._id, categoryId: category._id });
+
+  const proposal = await schedule.proposeForTournament({ companyId, tournamentId: tournament._id });
+  assert.equal(proposal.ok, true, proposal.error);
+  assert.equal(proposal.data.proposed, 0);
+  assert.ok(b);
+});
+
+test('a client saves blocks only for the player slot that matches their phone', { skip: SKIP }, async () => {
+  const { tournament, category } = await newTournament({ name: 'Copa slot' });
+  const team = await newTeam(tournament, category, 'Slot1', '5491100000041');
+  const client = await ClientAccount.create({
+    companyId, name: 'Jugador dos', email: `slot-${Date.now()}@test.local`, phone: '5491100000041' + '9', passwordHash: 'x',
+  });
+  const saved = await schedule.saveMyAvailability({
+    companyId, tournamentId: tournament._id, clientAccountId: client._id, teamId: team._id,
+    input: { ranges: [{ date: DAY, start: '18:00', end: '19:00' }] },
+  });
+  assert.equal(saved.ok, true, saved.error);
+  assert.equal(saved.data.player, 2);
+  const record = await mongoose.connection.collection('tournamentavailabilities').findOne({ team: team._id, player: 2 });
+  assert.ok(record, 'the block is stored under player 2');
+});
+

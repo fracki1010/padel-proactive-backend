@@ -220,6 +220,38 @@ const validateAvailabilityRanges = (ranges, { startDate, endDate }) => {
   return { ok: true, ranges: mergeRanges(ranges) };
 };
 
+// The club's day window: the span of its active time slots. An end of 00:00 means
+// midnight. Returns null when the club has no active slot.
+const clubDayWindow = (slots) => {
+  if (!slots.length) return null;
+  const startMinutes = Math.min(...slots.map((slot) => toMinutes(slot.startTime)));
+  const endMinutes = Math.max(
+    ...slots.map((slot) => (toMinutes(slot.endTime) === 0 ? 24 * 60 : toMinutes(slot.endTime))),
+  );
+  return { start: toClock(startMinutes), end: toClock(endMinutes) };
+};
+
+// Free time of one player: the club day window on every tournament date, minus the
+// blocks that player entered. Blocks outside the window change nothing.
+const freeFromBlocks = (dates, dayWindow, blocks) => {
+  const windowStart = toMinutes(dayWindow.start);
+  const windowEnd = toMinutes(dayWindow.end);
+  const free = [];
+  for (const date of dates) {
+    const dayBlocks = mergeRanges(blocks.filter((block) => block.date === date))
+      .map((block) => [toMinutes(block.start), toMinutes(block.end)])
+      .sort((x, y) => x[0] - y[0]);
+    let cursor = windowStart;
+    for (const [blockStart, blockEnd] of dayBlocks) {
+      const stop = Math.min(blockStart, windowEnd);
+      if (stop > cursor) free.push({ date, start: toClock(cursor), end: toClock(stop) });
+      cursor = Math.max(cursor, blockEnd);
+    }
+    if (windowEnd > cursor) free.push({ date, start: toClock(cursor), end: toClock(windowEnd) });
+  }
+  return free;
+};
+
 // A pair belongs to a client when the client's normalized phone matches one of
 // its players. Empty phones never match.
 const pairOwnsPhone = (clientPhone, playerPhones) =>
@@ -291,4 +323,6 @@ module.exports = {
   proposeSchedule,
   validateAvailabilityRanges,
   pairOwnsPhone,
+  clubDayWindow,
+  freeFromBlocks,
 };
