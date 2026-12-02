@@ -219,3 +219,18 @@ test('playerIdentityKeys uses only the userId when present', () => {
   });
   assert.deepEqual(identified, ['uid:user-1']);
 });
+
+test('zone count accepts 1 to 26 and null, and rejects other values', () => {
+  const base = { name: 'Copa', startDate: '2026-12-01', endDate: '2026-12-03', courts: ['c1'] };
+  assert.equal(validateTournamentInput({ ...base, zoneCount: 4 }).errors.length, 0);
+  assert.equal(validateTournamentInput({ ...base, zoneCount: null }).errors.length, 0);
+  assert.equal(validateTournamentInput({ ...base, zoneCount: 0 }).errors.length, 1);
+  assert.equal(validateTournamentInput({ ...base, zoneCount: 2.5 }).errors.length, 1);
+});
+
+test('match duration accepts 30 to 240 minutes only', () => {
+  const base = { name: 'Copa', startDate: '2026-12-01', endDate: '2026-12-03', courts: ['c1'] };
+  assert.equal(validateTournamentInput({ ...base, matchDurationMinutes: 90 }).errors.length, 0);
+  assert.equal(validateTournamentInput({ ...base, matchDurationMinutes: 20 }).errors.length, 1);
+  assert.equal(validateTournamentInput({ ...base, matchDurationMinutes: 300 }).errors.length, 1);
+});

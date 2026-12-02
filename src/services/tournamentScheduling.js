@@ -1,0 +1,276 @@
+'use strict';
+
+// Pure tournament scheduling logic: zone fixtures, zone standings, playoff
+// crossings and the proposal of match times. No I/O: every input is passed in,
+// so every rule can be tested with fixed data.
+//
+// Intervals are half-open: [start, end). Two intervals that only touch do not
+// overlap, so a 16:00-17:30 match frees the court for a 17:30 match.
+
+const PLAYOFF_ZONES = ['A', 'B', 'C', 'D'];
+
+const fail = (error) => ({ ok: false, error });
+const pad = (value) => String(value).padStart(2, '0');
+const toMinutes = (time) => {
+  const [hours, minutes] = time.split(':').map(Number);
+  return hours * 60 + minutes;
+};
+const toClock = (minutes) => `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
+// Absolute minutes since the epoch, so intervals on different days never collide.
+const dayStamp = (date) => {
+  const [year, month, day] = date.split('-').map(Number);
+  return Date.UTC(year, month - 1, day) / 60000;
+};
+const absolute = (date, time) => dayStamp(date) + toMinutes(time);
+const overlaps = (a, b) => a.start < b.end && b.start < a.end;
+const byDateThenStart = (a, b) =>
+  a.date === b.date ? toMinutes(a.start) - toMinutes(b.start) : a.date < b.date ? -1 : 1;
+
+// T1 — zone fixtures. Teams are split in equal zones; every pair in a zone meets once.
+const buildZoneFixtures = (teamIds, zoneCount) => {
+  if (!Number.isInteger(zoneCount) || zoneCount < 1 || zoneCount > 26) {
+    return fail('Cantidad de zonas inválida.');
+  }
+  if (teamIds.length === 0 || teamIds.length % zoneCount !== 0) {
+    return fail('Las parejas no se reparten en zonas iguales.');
+  }
+  const size = teamIds.length / zoneCount;
+  if (size < 2) return fail('Cada zona necesita al menos dos parejas.');
+
+  const zones = [];
+  for (let index = 0; index < zoneCount; index += 1) {
+    const ids = teamIds.slice(index * size, (index + 1) * size);
+    const matches = [];
+    for (let i = 0; i < ids.length; i += 1) {
+      for (let j = i + 1; j < ids.length; j += 1) matches.push([ids[i], ids[j]]);
+    }
+    zones.push({ name: String.fromCharCode(65 + index), teamIds: ids, matches });
+  }
+  return { ok: true, zones };
+};
+
+// T2 — standings. Order: wins, set difference, game difference (only when every
+// result carries game scores). A row that still ties with another needs a draw.
+const computeZoneStandings = (teamIds, results) => {
+  const rows = new Map(
+    teamIds.map((teamId) => [
+      teamId,
+      { teamId, played: 0, wins: 0, losses: 0, setsWon: 0, setsLost: 0, gamesWon: 0, gamesLost: 0, gamesKnown: true },
+    ]),
+  );
+
+  for (const result of results) {
+    const a = rows.get(result.teamA);
+    const b = rows.get(result.teamB);
+    if (!a || !b || !result.winner) continue;
+
+    a.played += 1;
+    b.played += 1;
+    if (result.winner === result.teamA) {
+      a.wins += 1;
+      b.losses += 1;
+    } else if (result.winner === result.teamB) {
+      b.wins += 1;
+      a.losses += 1;
+    }
+
+    a.setsWon += result.setsA;
+    a.setsLost += result.setsB;
+    b.setsWon += result.setsB;
+    b.setsLost += result.setsA;
+
+    if (result.gamesA == null || result.gamesB == null) {
+      a.gamesKnown = false;
+      b.gamesKnown = false;
+    } else {
+      a.gamesWon += result.gamesA;
+      a.gamesLost += result.gamesB;
+      b.gamesWon += result.gamesB;
+      b.gamesLost += result.gamesA;
+    }
+  }
+
+  const standings = [...rows.values()].map((row) => ({
+    teamId: row.teamId,
+    played: row.played,
+    wins: row.wins,
+    losses: row.losses,
+    setsWon: row.setsWon,
+    setsLost: row.setsLost,
+    setDiff: row.setsWon - row.setsLost,
+    gameDiff: row.gamesKnown ? row.gamesWon - row.gamesLost : null,
+  }));
+
+  standings.sort((x, y) => {
+    if (x.wins !== y.wins) return y.wins - x.wins;
+    if (x.setDiff !== y.setDiff) return y.setDiff - x.setDiff;
+    if (x.gameDiff !== null && y.gameDiff !== null && x.gameDiff !== y.gameDiff) {
+      return y.gameDiff - x.gameDiff;
+    }
+    return 0;
+  });
+
+  const tieKey = (row) => `${row.wins}|${row.setDiff}|${row.gameDiff}`;
+  const counts = new Map();
+  for (const row of standings) counts.set(tieKey(row), (counts.get(tieKey(row)) || 0) + 1);
+  return standings.map((row) => ({ ...row, needsDraw: counts.get(tieKey(row)) > 1 }));
+};
+
+// T3 — playoff crossings. Only the eight-team playoff of four zones is defined.
+const playoffCrossings = (qualifiers) => {
+  const byZone = new Map(qualifiers.map((entry) => [entry.zone, entry]));
+  const complete = qualifiers.length === 4 && PLAYOFF_ZONES.every((zone) => byZone.has(zone));
+  if (!complete) {
+    return fail('El playoff necesita 8 clasificados: cuatro zonas (A a D) con dos clasificados cada una.');
+  }
+  const [a, b, c, d] = PLAYOFF_ZONES.map((zone) => byZone.get(zone));
+  return {
+    ok: true,
+    pairs: [
+      [a.first, c.second],
+      [b.first, d.second],
+      [c.first, a.second],
+      [d.first, b.second],
+    ],
+  };
+};
+
+// T4 — availability. Overlapping or touching ranges on the same day become one.
+const mergeRanges = (ranges) => {
+  const byDate = new Map();
+  for (const range of ranges) {
+    if (!byDate.has(range.date)) byDate.set(range.date, []);
+    byDate.get(range.date).push([toMinutes(range.start), toMinutes(range.end)]);
+  }
+
+  const merged = [];
+  for (const date of [...byDate.keys()].sort()) {
+    const spans = byDate.get(date).sort((x, y) => x[0] - y[0]);
+    let current = null;
+    for (const [start, end] of spans) {
+      if (current && start <= current[1]) {
+        current[1] = Math.max(current[1], end);
+      } else {
+        if (current) merged.push({ date, start: current[0], end: current[1] });
+        current = [start, end];
+      }
+    }
+    if (current) merged.push({ date, start: current[0], end: current[1] });
+  }
+  return merged
+    .filter((span) => span.end > span.start)
+    .map((span) => ({ date: span.date, start: toClock(span.start), end: toClock(span.end) }));
+};
+
+// T5 — the time both pairs are free.
+const intersectRanges = (rangesA, rangesB) => {
+  const left = mergeRanges(rangesA);
+  const right = mergeRanges(rangesB);
+  const shared = [];
+  for (const l of left) {
+    for (const r of right) {
+      if (l.date !== r.date) continue;
+      const start = Math.max(toMinutes(l.start), toMinutes(r.start));
+      const end = Math.min(toMinutes(l.end), toMinutes(r.end));
+      if (end > start) shared.push({ date: l.date, start: toClock(start), end: toClock(end) });
+    }
+  }
+  return shared.sort(byDateThenStart);
+};
+
+// Availability sent by a player. Every range is checked against the tournament
+// dates; a bad range refuses the whole save so nothing half-valid is stored.
+const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/;
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const MAX_RANGES = 60;
+
+const validateAvailabilityRanges = (ranges, { startDate, endDate }) => {
+  if (!Array.isArray(ranges) || ranges.length > MAX_RANGES) {
+    return fail('Enviá hasta 60 franjas horarias.');
+  }
+  for (const range of ranges) {
+    if (!DATE.test(range?.date) || !CLOCK.test(range?.start) || !CLOCK.test(range?.end)) {
+      return fail('Cada franja necesita fecha YYYY-MM-DD y horas HH:MM.');
+    }
+    if (range.date < startDate || range.date > endDate) {
+      return fail('Las franjas deben caer dentro de las fechas del torneo.');
+    }
+    if (toMinutes(range.start) >= toMinutes(range.end)) {
+      return fail('La hora de inicio debe ser anterior a la de fin.');
+    }
+  }
+  return { ok: true, ranges: mergeRanges(ranges) };
+};
+
+// A pair belongs to a client when the client's normalized phone matches one of
+// its players. Empty phones never match.
+const pairOwnsPhone = (clientPhone, playerPhones) =>
+  Boolean(clientPhone) && playerPhones.some((phone) => phone && phone === clientPhone);
+
+// T6 — proposal. Matches are placed in order, each at the earliest common time
+// on the first court that is free. A pair never gets two overlapping matches.
+// A match with no fitting time or court is returned as pending, never guessed.
+const proposeSchedule = ({ matches, availability, courts, durationMinutes, stepMinutes = 30, teamBusy = {} }) => {
+  const courtBusy = new Map(
+    courts.map((court) => [
+      court.id,
+      court.busy.map((slot) => ({ start: absolute(slot.date, slot.start), end: absolute(slot.date, slot.end) })),
+    ]),
+  );
+  // Times a pair already has (confirmed matches) count as busy before any proposal.
+  const pairBusy = new Map(
+    Object.entries(teamBusy).map(([teamId, slots]) => [
+      teamId,
+      slots.map((slot) => ({ start: absolute(slot.date, slot.start), end: absolute(slot.date, slot.end) })),
+    ]),
+  );
+  const busyOf = (teamId) => {
+    if (!pairBusy.has(teamId)) pairBusy.set(teamId, []);
+    return pairBusy.get(teamId);
+  };
+
+  return matches.map((match) => {
+    const shared = intersectRanges(availability[match.teamA] || [], availability[match.teamB] || []);
+    const candidates = [];
+    for (const window of shared) {
+      for (let start = toMinutes(window.start); start + durationMinutes <= toMinutes(window.end); start += stepMinutes) {
+        candidates.push({ date: window.date, start: toClock(start), end: toClock(start + durationMinutes) });
+      }
+    }
+    candidates.sort(byDateThenStart);
+
+    let pairHadFreeTime = false;
+    for (const candidate of candidates) {
+      const span = {
+        start: absolute(candidate.date, candidate.start),
+        end: absolute(candidate.date, candidate.end),
+      };
+      const pairFree =
+        !busyOf(match.teamA).some((slot) => overlaps(slot, span)) &&
+        !busyOf(match.teamB).some((slot) => overlaps(slot, span));
+      if (!pairFree) continue;
+      pairHadFreeTime = true;
+
+      const court = courts.find((item) => !courtBusy.get(item.id).some((slot) => overlaps(slot, span)));
+      if (!court) continue;
+
+      courtBusy.get(court.id).push(span);
+      busyOf(match.teamA).push(span);
+      busyOf(match.teamB).push(span);
+      return { id: match.id, status: 'proposed', date: candidate.date, start: candidate.start, end: candidate.end, court: court.id };
+    }
+
+    return { id: match.id, status: 'pending', reason: pairHadFreeTime ? 'no_court' : 'no_common_time' };
+  });
+};
+
+module.exports = {
+  buildZoneFixtures,
+  computeZoneStandings,
+  playoffCrossings,
+  mergeRanges,
+  intersectRanges,
+  proposeSchedule,
+  validateAvailabilityRanges,
+  pairOwnsPhone,
+};

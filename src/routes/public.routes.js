@@ -19,6 +19,8 @@ const {
   getPublicTournaments,
   getPublicTournament,
   getPublicRanking,
+  getMyTournamentPairs,
+  saveMyTournamentAvailability,
 } = require("../controllers/public.controller");
 const { protectClient } = require("../middleware/clientAuth.middleware");
 const { createRateLimiter } = require("../middleware/rateLimit.middleware");
@@ -57,6 +59,10 @@ router.get("/tournaments/:id", getPublicTournament);
 
 // Ranking acumulado de jugadores del club
 router.get("/ranking", getPublicRanking);
+
+// Player availability for their own pair (client login required).
+router.get("/tournaments/:id/my-pairs", protectClient, getMyTournamentPairs);
+router.put("/tournaments/:id/teams/:teamId/availability", protectClient, saveMyTournamentAvailability);
 
 // Avisos vigentes del club (público)
 router.get("/announcements", getAnnouncements);

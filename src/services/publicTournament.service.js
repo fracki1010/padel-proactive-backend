@@ -7,6 +7,7 @@ const Tournament = require('../models/tournament.model');
 const TournamentCategory = require('../models/tournamentCategory.model');
 const TournamentTeam = require('../models/tournamentTeam.model');
 const TournamentMatch = require('../models/tournamentMatch.model');
+const TournamentZoneMatch = require('../models/tournamentZoneMatch.model');
 const Court = require('../models/court.model');
 const TimeSlot = require('../models/timeSlot.model');
 const { computeCategoryRanking } = require('./tournamentRanking');
@@ -44,10 +45,11 @@ const getPublicTournament = async ({ companyId, id }) => {
   const tournament = await Tournament.findOne({ _id: id, companyId, status: { $in: PUBLIC_STATUSES } });
   if (!tournament) return { ok: false, status: 404, error: 'Torneo no encontrado' };
 
-  const [categories, teams, matches, courts] = await Promise.all([
+  const [categories, teams, matches, zoneMatches, courts] = await Promise.all([
     TournamentCategory.find({ companyId, tournament: id }).sort({ order: 1, name: 1 }),
     TournamentTeam.find({ companyId, tournament: id, status: 'registered' }),
     TournamentMatch.find({ companyId, tournament: id }).sort({ round: 1, position: 1 }),
+    TournamentZoneMatch.find({ companyId, tournament: id, scheduleStatus: 'confirmed' }).sort({ zone: 1, _id: 1 }),
     Court.find({ companyId, _id: { $in: tournament.courts } }),
   ]);
 
@@ -70,15 +72,29 @@ const getPublicTournament = async ({ companyId, id }) => {
     };
   });
 
-  const schedule = matches
-    .filter((m) => m.date && m.court && m.timeSlot)
+  // Phase label for a playoff round: the last three rounds of a bracket are
+  // quarterfinal, semifinal and final, whatever the bracket size.
+  const playoffPhase = (round, bracketSize) => {
+    const total = Math.log2(bracketSize || 1);
+    if (round === total) return 'Final';
+    if (round === total - 1) return 'Semifinal';
+    if (round === total - 2) return 'Cuartos de final';
+    return `Ronda ${round}`;
+  };
+
+  // Only matches with a date, a court and a time reach the public schedule:
+  // legacy bracket matches scheduled from a time slot, and confirmed proposals.
+  const playoffSchedule = matches
+    .filter((m) => m.date && m.court && (m.timeSlot || m.scheduleStatus === 'confirmed'))
     .map((m) => {
       const slot = slotById.get(String(m.timeSlot));
+      const bracketSize = categoryById.get(String(m.category))?.bracketSize;
       return {
         _id: m._id,
+        phase: playoffPhase(m.round, bracketSize),
         date: m.date,
-        startTime: slot?.startTime || '',
-        endTime: slot?.endTime || '',
+        startTime: slot?.startTime || m.startTime || '',
+        endTime: slot?.endTime || m.endTime || '',
         court: courtById.get(String(m.court)) || 'Cancha',
         category: categoryById.get(String(m.category))?.name || '',
         round: m.round,
@@ -91,8 +107,30 @@ const getPublicTournament = async ({ companyId, id }) => {
         teamAId: m.teamA ? String(m.teamA) : null,
         teamBId: m.teamB ? String(m.teamB) : null,
       };
-    })
-    .sort((a, b) => (a.date === b.date ? a.startTime.localeCompare(b.startTime) : a.date.localeCompare(b.date)));
+    });
+
+  const zoneSchedule = zoneMatches.map((m) => ({
+    _id: m._id,
+    phase: `Zona ${m.zone}`,
+    date: m.date,
+    startTime: m.startTime || '',
+    endTime: m.endTime || '',
+    court: courtById.get(String(m.court)) || 'Cancha',
+    category: categoryById.get(String(m.category))?.name || '',
+    round: null,
+    teamA: teamName(m.teamA),
+    teamB: teamName(m.teamB),
+    status: m.status,
+    scoreA: m.setsA ?? null,
+    scoreB: m.setsB ?? null,
+    winner: m.winner ? String(m.winner) : null,
+    teamAId: m.teamA ? String(m.teamA) : null,
+    teamBId: m.teamB ? String(m.teamB) : null,
+  }));
+
+  const schedule = [...zoneSchedule, ...playoffSchedule].sort((a, b) =>
+    a.date === b.date ? a.startTime.localeCompare(b.startTime) : a.date.localeCompare(b.date),
+  );
 
   return {
     ok: true,

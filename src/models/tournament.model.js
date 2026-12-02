@@ -35,6 +35,11 @@ const tournamentSchema = new mongoose.Schema(
       default: "draft",
     },
     courts: [{ type: mongoose.Schema.Types.ObjectId, ref: "Court" }],
+    // Zone format chosen by the admin: how many zones the teams are split into.
+    // null = no zone phase (single-elimination only).
+    zoneCount: { type: Number, default: null, min: 1, max: 26 },
+    // Length of one proposed match, in minutes.
+    matchDurationMinutes: { type: Number, default: 90, min: 30, max: 240 },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "Admin", default: null },
     activatedAt: { type: Date, default: null },
   },

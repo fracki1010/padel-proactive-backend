@@ -1,0 +1,495 @@
+'use strict';
+
+// Zone phase, playoff crossings, player availability and automatic match
+// proposal for tournaments. Pure rules live in tournamentScheduling.js; this
+// file reads and writes the database and calls those rules.
+
+const Tournament = require('../models/tournament.model');
+const TournamentCategory = require('../models/tournamentCategory.model');
+const TournamentTeam = require('../models/tournamentTeam.model');
+const TournamentMatch = require('../models/tournamentMatch.model');
+const TournamentZoneMatch = require('../models/tournamentZoneMatch.model');
+const TournamentAvailability = require('../models/tournamentAvailability.model');
+const Booking = require('../models/booking.model');
+const FixedBooking = require('../models/fixedBooking.model');
+const SlotLock = require('../models/slotLock.model');
+const TimeSlot = require('../models/timeSlot.model');
+const ClientAccount = require('../models/clientAccount.model');
+const { normalizePhone } = require('../utils/identityNormalization');
+const { toUtcDate } = require('./tournamentBlocking.service');
+const {
+  buildZoneFixtures,
+  computeZoneStandings,
+  playoffCrossings,
+  intersectRanges,
+  proposeSchedule,
+  validateAvailabilityRanges,
+  pairOwnsPhone,
+} = require('./tournamentScheduling');
+
+const OBJECT_ID = /^[0-9a-fA-F]{24}$/;
+const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/;
+const STEP_MINUTES = 30;
+const FULL_DAY = { start: '00:00', end: '24:00' };
+const LOCKED = 'El torneo está finalizado o cancelado; no admite cambios.';
+
+const ok = (status, data, extra = {}) => ({ ok: true, status, data, ...extra });
+const fail = (status, error, extra = {}) => ({ ok: false, status, error, ...extra });
+const plain = (doc) => (doc && typeof doc.toObject === 'function' ? doc.toObject() : doc);
+const idOf = (value) => (value && value._id ? String(value._id) : String(value));
+const toMinutes = (time) => {
+  const [hours, minutes] = time.split(':').map(Number);
+  return hours * 60 + minutes;
+};
+const toClock = (minutes) =>
+  `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+const dateOnly = (value) => (value instanceof Date ? value.toISOString().slice(0, 10) : String(value).slice(0, 10));
+
+const dayList = (start, end) => {
+  const days = [];
+  for (let day = new Date(`${start}T00:00:00Z`); day <= new Date(`${end}T00:00:00Z`); day.setUTCDate(day.getUTCDate() + 1)) {
+    days.push(day.toISOString().slice(0, 10));
+  }
+  return days;
+};
+
+const loadTournament = async (companyId, id) => {
+  if (!OBJECT_ID.test(String(id))) return null;
+  return Tournament.findOne({ _id: id, companyId });
+};
+
+const loadCategory = async (companyId, tournamentId, categoryId) => {
+  if (!OBJECT_ID.test(String(categoryId))) return null;
+  return TournamentCategory.findOne({ _id: categoryId, companyId, tournament: tournamentId });
+};
+
+const overlaps = (a, b) => a.start < b.end && b.start < a.end;
+const span = (date, start, end) => ({ start: `${date}T${start}`, end: `${date}T${end}` });
+
+// Occupancy of every tournament court across the tournament dates, as
+// { courtId: [{ date, start, end }] }. Counts bookings, fixed turns, active
+// locks, legacy scheduled matches, other in-progress tournaments on the same
+// courts (whole day) and this tournament's confirmed matches.
+const courtOccupancy = async (companyId, tournament) => {
+  const courts = (tournament.courts || []).map(String);
+  const first = dateOnly(tournament.startDate);
+  const last = dateOnly(tournament.endDate);
+  const days = dayList(first, last);
+  const busy = new Map(courts.map((id) => [id, []]));
+  const add = (courtId, date, slot) =>
+    busy.get(String(courtId))?.push({ id: slot.id, date, start: slot.start, end: slot.end });
+
+  const [bookings, fixed, locks, legacy, others, zoneConfirmed, playoffConfirmed] = await Promise.all([
+    Booking.find({ companyId, court: { $in: courts }, date: { $gte: toUtcDate(first), $lte: toUtcDate(last) }, status: { $ne: 'cancelado' } }).select('court date timeSlot').lean(),
+    FixedBooking.find({ companyId, court: { $in: courts }, status: 'active' }).select('court timeSlot weekday').lean(),
+    SlotLock.find({ companyId, courtId: { $in: courts }, expiresAt: { $gt: new Date() }, date: { $gte: toUtcDate(first), $lte: toUtcDate(last) } }).select('courtId slotId date').lean(),
+    TournamentMatch.find({ companyId, court: { $in: courts }, date: { $gte: first, $lte: last }, timeSlot: { $ne: null } }).select('court date timeSlot').lean(),
+    Tournament.find({ companyId, _id: { $ne: tournament._id }, status: 'in_progress', startDate: { $lte: last }, endDate: { $gte: first }, courts: { $in: courts } }).select('startDate endDate courts').lean(),
+    TournamentZoneMatch.find({ companyId, tournament: tournament._id, scheduleStatus: 'confirmed', court: { $ne: null } }).select('_id court date startTime endTime teamA teamB').lean(),
+    TournamentMatch.find({ companyId, tournament: tournament._id, scheduleStatus: 'confirmed', court: { $ne: null } }).select('_id court date startTime endTime teamA teamB').lean(),
+  ]);
+
+  const slotIds = new Set([...bookings, ...fixed, ...locks, ...legacy].map((row) => String(row.timeSlot ?? row.slotId)));
+  const slots = await TimeSlot.find({ companyId, _id: { $in: [...slotIds] } }).select('startTime endTime').lean();
+  const slotById = new Map(slots.map((slot) => [String(slot._id), { start: slot.startTime, end: slot.endTime }]));
+
+  for (const booking of bookings) {
+    const slot = slotById.get(String(booking.timeSlot));
+    if (slot) add(booking.court, dateOnly(booking.date), slot);
+  }
+  for (const turn of fixed) {
+    const slot = slotById.get(String(turn.timeSlot));
+    if (!slot) continue;
+    for (const day of days) {
+      if (new Date(`${day}T00:00:00Z`).getUTCDay() === turn.weekday) add(turn.court, day, slot);
+    }
+  }
+  for (const lock of locks) {
+    const slot = slotById.get(String(lock.slotId));
+    if (slot) add(lock.courtId, dateOnly(lock.date), slot);
+  }
+  for (const match of legacy) {
+    const slot = slotById.get(String(match.timeSlot));
+    if (slot) add(match.court, match.date, slot);
+  }
+  for (const other of others) {
+    const shared = (other.courts || []).map(String).filter((id) => courts.includes(id));
+    const overlapDays = dayList(
+      dateOnly(other.startDate) > first ? dateOnly(other.startDate) : first,
+      dateOnly(other.endDate) < last ? dateOnly(other.endDate) : last,
+    );
+    for (const courtId of shared) for (const day of overlapDays) add(courtId, day, FULL_DAY);
+  }
+  for (const match of [...zoneConfirmed, ...playoffConfirmed]) {
+    add(match.court, match.date, { id: String(match._id), start: match.startTime, end: match.endTime });
+  }
+
+  return { courts, busy, confirmed: [...zoneConfirmed, ...playoffConfirmed] };
+};
+
+// Confirmed times per pair, from matches that already have a court and time.
+const pairBusyFrom = (confirmed, excludeId) => {
+  const busy = {};
+  for (const match of confirmed) {
+    if (String(match._id) === String(excludeId)) continue;
+    for (const teamId of [match.teamA, match.teamB].filter(Boolean).map(String)) {
+      (busy[teamId] ||= []).push({ date: match.date, start: match.startTime, end: match.endTime });
+    }
+  }
+  return busy;
+};
+
+const conflictsWith = (slots, candidate) =>
+  slots.some((slot) => overlaps(span(slot.date, slot.start, slot.end), span(candidate.date, candidate.start, candidate.end)));
+
+// Standings per zone, built from played zone matches.
+const zoneStandingsOf = async (companyId, tournamentId, categoryId) => {
+  const [matches, teams] = await Promise.all([
+    TournamentZoneMatch.find({ companyId, tournament: tournamentId, category: categoryId }).sort({ zone: 1, _id: 1 }).lean(),
+    TournamentTeam.find({ companyId, tournament: tournamentId, category: categoryId, status: 'registered' }).select('name').lean(),
+  ]);
+  const names = new Map(teams.map((team) => [String(team._id), team.name]));
+
+  const zones = new Map();
+  for (const match of matches) {
+    if (!zones.has(match.zone)) zones.set(match.zone, { teamIds: new Set(), results: [], total: 0, played: 0 });
+    const zone = zones.get(match.zone);
+    zone.teamIds.add(String(match.teamA));
+    zone.teamIds.add(String(match.teamB));
+    zone.total += 1;
+    if (match.status === 'played') {
+      zone.played += 1;
+      zone.results.push({
+        teamA: String(match.teamA),
+        teamB: String(match.teamB),
+        winner: String(match.winner),
+        setsA: match.setsA,
+        setsB: match.setsB,
+        gamesA: match.gamesA,
+        gamesB: match.gamesB,
+      });
+    }
+  }
+
+  return [...zones.entries()].map(([name, zone]) => {
+    const rows = computeZoneStandings([...zone.teamIds], zone.results).map((row, index) => ({
+      ...row,
+      teamName: names.get(row.teamId) || 'Por definir',
+      position: index + 1,
+    }));
+    return { name, complete: zone.played === zone.total, standings: rows };
+  });
+};
+
+// T8 — generate zones from the registered teams of one category.
+async function generateZones({ companyId, tournamentId, categoryId }) {
+  const tournament = await loadTournament(companyId, tournamentId);
+  if (!tournament) return fail(404, 'Torneo no encontrado.');
+  const category = await loadCategory(companyId, tournamentId, categoryId);
+  if (!category) return fail(404, 'Categoría no encontrada.');
+  if (tournament.status !== 'in_progress') return fail(409, 'El torneo debe estar en curso para armar zonas.');
+  if (!tournament.zoneCount) return fail(400, 'Elegí la cantidad de zonas antes de armarlas.');
+
+  const playedOrPlayoff = await Promise.all([
+    TournamentZoneMatch.exists({ companyId, category: categoryId, status: 'played' }),
+    TournamentMatch.exists({ companyId, category: categoryId }),
+  ]);
+  if (playedOrPlayoff.some(Boolean)) {
+    return fail(409, 'Ya hay resultados o llave en esta categoría; no se pueden rearmar las zonas.');
+  }
+
+  const teams = await TournamentTeam.find({ companyId, tournament: tournamentId, category: categoryId, status: 'registered' }).sort({ createdAt: 1, _id: 1 }).lean();
+  const fixtures = buildZoneFixtures(teams.map((team) => String(team._id)), tournament.zoneCount);
+  if (!fixtures.ok) return fail(400, fixtures.error);
+
+  await TournamentZoneMatch.deleteMany({ companyId, category: categoryId });
+  const documents = fixtures.zones.flatMap((zone) =>
+    zone.matches.map(([teamA, teamB]) => ({ companyId, tournament: tournamentId, category: categoryId, zone: zone.name, teamA, teamB })),
+  );
+  await TournamentZoneMatch.insertMany(documents);
+  return ok(200, { zones: fixtures.zones.map((zone) => ({ name: zone.name, teamIds: zone.teamIds, matches: zone.matches.length })) });
+}
+
+async function getZones({ companyId, tournamentId, categoryId }) {
+  const category = await loadCategory(companyId, tournamentId, categoryId);
+  if (!category) return fail(404, 'Categoría no encontrada.');
+  const [zones, matches, playoff] = await Promise.all([
+    zoneStandingsOf(companyId, tournamentId, categoryId),
+    TournamentZoneMatch.find({ companyId, category: categoryId }).sort({ zone: 1, _id: 1 }).lean(),
+    TournamentMatch.find({ companyId, category: categoryId, teamA: { $ne: null }, teamB: { $ne: null } })
+      .sort({ round: 1, position: 1 })
+      .lean(),
+  ]);
+  return ok(200, { zones, matches, playoff });
+}
+
+// Zone result: sets decide the winner, games are optional (game-difference tie-break).
+async function recordZoneResult({ companyId, tournamentId, categoryId, matchId, input = {} }) {
+  const tournament = await loadTournament(companyId, tournamentId);
+  if (!tournament) return fail(404, 'Torneo no encontrado.');
+  if (['finished', 'cancelled'].includes(tournament.status)) return fail(409, LOCKED);
+  const match = await TournamentZoneMatch.findOne({ _id: matchId, companyId, category: categoryId, tournament: tournamentId });
+  if (!match) return fail(404, 'Partido de zona no encontrado.');
+  const playoffExists = await TournamentMatch.exists({ companyId, category: categoryId });
+  if (playoffExists) return fail(409, 'La llave ya está armada; los resultados de zona quedaron cerrados.');
+
+  const { setsA, setsB, gamesA = null, gamesB = null } = input;
+  const isCount = (value) => Number.isInteger(value) && value >= 0 && value <= 9;
+  if (!isCount(setsA) || !isCount(setsB)) return fail(400, 'Los sets deben ser enteros entre 0 y 9.');
+  if (setsA === setsB) return fail(400, 'Un partido de padel no puede terminar empatado.');
+  if ((gamesA === null) !== (gamesB === null)) return fail(400, 'Cargá los juegos de las dos parejas o de ninguna.');
+  if (gamesA !== null && (!Number.isInteger(gamesA) || !Number.isInteger(gamesB) || gamesA < 0 || gamesB < 0)) {
+    return fail(400, 'Los juegos deben ser enteros positivos.');
+  }
+
+  const updated = await TournamentZoneMatch.findOneAndUpdate(
+    { _id: match._id, companyId },
+    {
+      setsA,
+      setsB,
+      gamesA,
+      gamesB,
+      status: 'played',
+      winner: setsA > setsB ? match.teamA : match.teamB,
+    },
+    { new: true, runValidators: true },
+  );
+  return ok(200, updated);
+}
+
+async function getAvailabilityOf(companyId, tournamentId, teamIds) {
+  const records = await TournamentAvailability.find({ companyId, tournament: tournamentId, team: { $in: teamIds } }).lean();
+  return new Map(records.map((record) => [String(record.team), record.ranges.map((range) => ({ date: range.date, start: range.start, end: range.end }))]));
+}
+
+// T8 — playoff from the top two of every zone, in the reference crossings.
+async function generatePlayoff({ companyId, tournamentId, categoryId }) {
+  const tournament = await loadTournament(companyId, tournamentId);
+  if (!tournament) return fail(404, 'Torneo no encontrado.');
+  const category = await loadCategory(companyId, tournamentId, categoryId);
+  if (!category) return fail(404, 'Categoría no encontrada.');
+  if (tournament.status !== 'in_progress') return fail(409, 'El torneo debe estar en curso para armar la llave.');
+
+  const zones = await zoneStandingsOf(companyId, tournamentId, categoryId);
+  if (zones.length === 0) return fail(409, 'Todavía no hay zonas armadas.');
+  if (!zones.every((zone) => zone.complete)) return fail(409, 'Faltan resultados de zona.');
+  const tied = zones.find((zone) => zone.standings.slice(0, 2).some((row) => row.needsDraw));
+  if (tied) return fail(409, `Hay un empate sin resolver en la zona ${tied.name}; no se puede armar la llave.`);
+
+  const qualifiers = zones.map((zone) => ({ zone: zone.name, first: zone.standings[0].teamId, second: zone.standings[1].teamId }));
+  const crossings = playoffCrossings(qualifiers);
+  if (!crossings.ok) return fail(400, crossings.error);
+
+  const existing = await TournamentMatch.exists({ companyId, category: categoryId });
+  if (existing) return fail(409, 'Esta categoría ya tiene llave.');
+
+  const documents = [];
+  crossings.pairs.forEach(([teamA, teamB], position) => {
+    documents.push({ companyId, tournament: tournamentId, category: categoryId, round: 1, position, teamA, teamB, status: 'ready' });
+  });
+  [2, 3].forEach((round) => {
+    const count = round === 2 ? 2 : 1;
+    for (let position = 0; position < count; position += 1) {
+      documents.push({ companyId, tournament: tournamentId, category: categoryId, round, position, status: 'pending' });
+    }
+  });
+  await TournamentMatch.insertMany(documents);
+  await TournamentCategory.findOneAndUpdate({ _id: categoryId, companyId }, { bracketSize: 8, status: 'active', bracketStale: false });
+  return ok(200, { bracketSize: 8, crossings: crossings.pairs });
+}
+
+// The client's own pairs in this tournament: a pair is theirs when one of its
+// players has the same normalized phone as their account.
+async function listMyPairs({ companyId, tournamentId, clientAccountId }) {
+  const tournament = await loadTournament(companyId, tournamentId);
+  if (!tournament) return fail(404, 'Torneo no encontrado.');
+  const client = await ClientAccount.findOne({ _id: clientAccountId, companyId }).select('phone').lean();
+  const phone = normalizePhone(client?.phone || '');
+  const teams = await TournamentTeam.find({ companyId, tournament: tournamentId, status: 'registered' }).select('name category player1Phone player2Phone').lean();
+  const mine = teams.filter((team) => pairOwnsPhone(phone, [normalizePhone(team.player1Phone), normalizePhone(team.player2Phone)]));
+  const ranges = await getAvailabilityOf(companyId, tournamentId, mine.map((team) => team._id));
+  const categories = await TournamentCategory.find({ companyId, _id: { $in: mine.map((team) => team.category) } }).select('name').lean();
+  const categoryName = new Map(categories.map((category) => [String(category._id), category.name]));
+  return ok(200, {
+    pairs: mine.map((team) => ({
+      teamId: String(team._id),
+      name: team.name,
+      category: categoryName.get(String(team.category)) || '',
+      ranges: ranges.get(String(team._id)) || [],
+    })),
+    matchDurationMinutes: tournament.matchDurationMinutes,
+  });
+}
+
+async function saveMyAvailability({ companyId, tournamentId, clientAccountId, teamId, input = {} }) {
+  const tournament = await loadTournament(companyId, tournamentId);
+  if (!tournament) return fail(404, 'Torneo no encontrado.');
+  if (!['draft', 'in_progress'].includes(tournament.status)) return fail(409, LOCKED);
+  const team = OBJECT_ID.test(String(teamId))
+    ? await TournamentTeam.findOne({ _id: teamId, companyId, tournament: tournamentId, status: 'registered' }).lean()
+    : null;
+  if (!team) return fail(404, 'Pareja no encontrada.');
+
+  const client = await ClientAccount.findOne({ _id: clientAccountId, companyId }).select('phone').lean();
+  const phone = normalizePhone(client?.phone || '');
+  if (!pairOwnsPhone(phone, [normalizePhone(team.player1Phone), normalizePhone(team.player2Phone)])) {
+    return fail(403, 'No tenés permiso para editar esta pareja.');
+  }
+
+  const validated = validateAvailabilityRanges(input.ranges, {
+    startDate: dateOnly(tournament.startDate),
+    endDate: dateOnly(tournament.endDate),
+  });
+  if (!validated.ok) return fail(400, validated.error);
+
+  await TournamentAvailability.findOneAndUpdate(
+    { companyId, tournament: tournamentId, team: team._id },
+    { ranges: validated.ranges },
+    { upsert: true, new: true, runValidators: true },
+  );
+  return ok(200, { teamId: String(team._id), ranges: validated.ranges });
+}
+
+// Automatic proposal for every match that still lacks a confirmed time.
+async function proposeForTournament({ companyId, tournamentId }) {
+  const tournament = await loadTournament(companyId, tournamentId);
+  if (!tournament) return fail(404, 'Torneo no encontrado.');
+  if (tournament.status !== 'in_progress') return fail(409, 'El torneo debe estar en curso para proponer horarios.');
+  if (!(tournament.courts || []).length) return fail(400, 'Asigná canchas al torneo antes de proponer horarios.');
+
+  const [zoneMatches, playoffMatches, availabilityRecords, occupancy] = await Promise.all([
+    TournamentZoneMatch.find({ companyId, tournament: tournamentId, scheduleStatus: { $ne: 'confirmed' }, status: 'pending' }).sort({ zone: 1, _id: 1 }).lean(),
+    TournamentMatch.find({ companyId, tournament: tournamentId, status: 'ready', scheduleStatus: { $ne: 'confirmed' } }).sort({ round: 1, position: 1 }).lean(),
+    TournamentAvailability.find({ companyId, tournament: tournamentId }).lean(),
+    courtOccupancy(companyId, tournament),
+  ]);
+
+  const entries = [
+    ...zoneMatches.map((match) => ({ kind: 'zone', doc: match })),
+    ...playoffMatches.map((match) => ({ kind: 'playoff', doc: match })),
+  ];
+  const availability = Object.fromEntries(
+    availabilityRecords.map((record) => [String(record.team), record.ranges.map((range) => ({ date: range.date, start: range.start, end: range.end }))]),
+  );
+
+  const results = proposeSchedule({
+    matches: entries.map(({ kind, doc }) => ({ id: `${kind}:${doc._id}`, teamA: String(doc.teamA), teamB: String(doc.teamB) })),
+    availability,
+    courts: occupancy.courts.map((id) => ({ id, busy: occupancy.busy.get(id) || [] })),
+    durationMinutes: tournament.matchDurationMinutes,
+    stepMinutes: STEP_MINUTES,
+    teamBusy: pairBusyFrom(occupancy.confirmed),
+  });
+
+  const pending = [];
+  for (let index = 0; index < entries.length; index += 1) {
+    const { kind, doc } = entries[index];
+    const result = results[index];
+    const Model = kind === 'zone' ? TournamentZoneMatch : TournamentMatch;
+    if (result.status === 'proposed') {
+      await Model.updateOne({ _id: doc._id, companyId }, {
+        scheduleStatus: 'proposed',
+        date: result.date,
+        startTime: result.start,
+        endTime: result.end,
+        court: result.court,
+      });
+    } else {
+      await Model.updateOne({ _id: doc._id, companyId }, { scheduleStatus: 'pending', date: null, startTime: null, endTime: null, court: null });
+      pending.push({ kind, matchId: String(doc._id), reason: result.reason });
+    }
+  }
+  const proposed = results.filter((result) => result.status === 'proposed').length;
+  return ok(200, { proposed, pending });
+}
+
+const findScheduled = async (companyId, tournamentId, kind, matchId) => {
+  if (!OBJECT_ID.test(String(matchId))) return null;
+  const Model = kind === 'zone' ? TournamentZoneMatch : TournamentMatch;
+  return Model.findOne({ _id: matchId, companyId, tournament: tournamentId });
+};
+
+// Admin confirms a proposed time. It is checked again against current occupancy:
+// a booking made after the proposal turns the match back into pending.
+async function confirmMatch({ companyId, tournamentId, kind, matchId }) {
+  const tournament = await loadTournament(companyId, tournamentId);
+  if (!tournament) return fail(404, 'Torneo no encontrado.');
+  if (tournament.status !== 'in_progress') return fail(409, 'El torneo debe estar en curso para confirmar horarios.');
+  if (!['zone', 'playoff'].includes(kind)) return fail(400, 'Tipo de partido inválido.');
+  const doc = await findScheduled(companyId, tournamentId, kind, matchId);
+  if (!doc) return fail(404, 'Partido no encontrado.');
+  if (doc.scheduleStatus !== 'proposed') return fail(409, 'Solo se confirman horarios propuestos.');
+
+  const occupancy = await courtOccupancy(companyId, tournament);
+  const candidate = { date: doc.date, start: doc.startTime, end: doc.endTime };
+  const courtSlots = (occupancy.busy.get(String(doc.court)) || []).filter((slot) => slot.id !== String(doc._id));
+  const pairs = pairBusyFrom(occupancy.confirmed, doc._id);
+  if (conflictsWith(courtSlots, candidate) || conflictsWith(pairs[String(doc.teamA)] || [], candidate) || conflictsWith(pairs[String(doc.teamB)] || [], candidate)) {
+    const Model = kind === 'zone' ? TournamentZoneMatch : TournamentMatch;
+    await Model.updateOne({ _id: doc._id, companyId }, { scheduleStatus: 'pending', date: null, startTime: null, endTime: null, court: null });
+    return fail(409, 'El horario ya no está libre; el partido quedó pendiente para que lo resuelvas.');
+  }
+
+  const Model = kind === 'zone' ? TournamentZoneMatch : TournamentMatch;
+  const updated = await Model.findOneAndUpdate({ _id: doc._id, companyId }, { scheduleStatus: 'confirmed' }, { new: true });
+  return ok(200, updated);
+}
+
+// Admin picks a day, time and court by hand, for a pending or proposed match.
+// The court and the pairs' confirmed times are still checked; a pair's free time
+// is only a warning, since the admin decides.
+async function pickMatchTime({ companyId, tournamentId, kind, matchId, input = {} }) {
+  const tournament = await loadTournament(companyId, tournamentId);
+  if (!tournament) return fail(404, 'Torneo no encontrado.');
+  if (tournament.status !== 'in_progress') return fail(409, 'El torneo debe estar en curso para programar partidos.');
+  if (!['zone', 'playoff'].includes(kind)) return fail(400, 'Tipo de partido inválido.');
+  const doc = await findScheduled(companyId, tournamentId, kind, matchId);
+  if (!doc) return fail(404, 'Partido no encontrado.');
+  if (doc.status === 'played') return fail(409, 'El partido ya se jugó.');
+
+  const { date, startTime, court } = input;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date)) || date < dateOnly(tournament.startDate) || date > dateOnly(tournament.endDate)) {
+    return fail(400, 'La fecha debe estar dentro del rango del torneo.');
+  }
+  if (!CLOCK.test(String(startTime))) return fail(400, 'La hora debe usar el formato HH:MM.');
+  if (!(tournament.courts || []).map(String).includes(String(court))) return fail(400, 'La cancha no pertenece al torneo.');
+  const endMinutes = toMinutes(startTime) + tournament.matchDurationMinutes;
+  if (endMinutes > 24 * 60) return fail(400, 'El partido termina después de medianoche.');
+  const candidate = { date, start: startTime, end: toClock(endMinutes) };
+
+  const occupancy = await courtOccupancy(companyId, tournament);
+  const pairs = pairBusyFrom(occupancy.confirmed, doc._id);
+  const courtSlots = (occupancy.busy.get(String(court)) || []).filter((slot) => slot.id !== String(doc._id));
+  if (conflictsWith(courtSlots, candidate) || conflictsWith(pairs[String(doc.teamA)] || [], candidate) || conflictsWith(pairs[String(doc.teamB)] || [], candidate)) {
+    return fail(409, 'La cancha o una de las parejas ya está ocupada en ese horario.');
+  }
+
+  const availability = await getAvailabilityOf(companyId, tournamentId, [doc.teamA, doc.teamB]);
+  const shared = intersectRanges(availability.get(String(doc.teamA)) || [], availability.get(String(doc.teamB)) || []);
+  const covered = shared.some(
+    (window) => window.date === date && toMinutes(window.start) <= toMinutes(startTime) && endMinutes <= toMinutes(window.end),
+  );
+
+  const Model = kind === 'zone' ? TournamentZoneMatch : TournamentMatch;
+  const updated = await Model.findOneAndUpdate(
+    { _id: doc._id, companyId },
+    { date, startTime, endTime: candidate.end, court, scheduleStatus: 'confirmed' },
+    { new: true, runValidators: true },
+  );
+  return ok(200, {
+    match: updated,
+    warning: covered ? null : 'El horario queda fuera de la disponibilidad de una de las parejas.',
+  });
+}
+
+module.exports = {
+  generateZones,
+  getZones,
+  recordZoneResult,
+  generatePlayoff,
+  listMyPairs,
+  saveMyAvailability,
+  proposeForTournament,
+  confirmMatch,
+  pickMatchTime,
+};

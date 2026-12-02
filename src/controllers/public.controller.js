@@ -1541,6 +1541,7 @@ module.exports = {
 
 // ── Public tournaments (club page) ─────────────────────────────────────────
 const tournamentService = require("../services/publicTournament.service");
+const scheduleService = require("../services/tournamentSchedule.service");
 
 const sendServiceResult = (res, result) =>
   result.ok
@@ -1585,6 +1586,63 @@ const getPublicRanking = async (req, res) => {
     return res.status(500).json({ success: false, error: "Error interno del servidor" });
   }
 };
+
+// Client-only: a logged-in player manages the free time of their own pair.
+const scopeClientToClub = async (req, res) => {
+  const company = await resolveCompany(req.params.slug);
+  if (!company) {
+    res.status(404).json({ success: false, error: "Club no encontrado" });
+    return null;
+  }
+  if (String(req.clientUser.companyId) !== String(company._id)) {
+    res.status(403).json({ success: false, error: "No tenés acceso a este club" });
+    return null;
+  }
+  return company;
+};
+
+const getMyTournamentPairs = async (req, res) => {
+  try {
+    const company = await scopeClientToClub(req, res);
+    if (!company) return undefined;
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(404).json({ success: false, error: "Torneo no encontrado" });
+    }
+    const result = await scheduleService.listMyPairs({
+      companyId: company._id,
+      tournamentId: req.params.id,
+      clientAccountId: req.clientUser.id,
+    });
+    return sendServiceResult(res, result);
+  } catch (err) {
+    console.error("[public tournament pairs] unexpected error", err);
+    return res.status(500).json({ success: false, error: "Error interno del servidor" });
+  }
+};
+
+const saveMyTournamentAvailability = async (req, res) => {
+  try {
+    const company = await scopeClientToClub(req, res);
+    if (!company) return undefined;
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(404).json({ success: false, error: "Torneo no encontrado" });
+    }
+    const result = await scheduleService.saveMyAvailability({
+      companyId: company._id,
+      tournamentId: req.params.id,
+      clientAccountId: req.clientUser.id,
+      teamId: req.params.teamId,
+      input: req.body || {},
+    });
+    return sendServiceResult(res, result);
+  } catch (err) {
+    console.error("[public tournament availability] unexpected error", err);
+    return res.status(500).json({ success: false, error: "Error interno del servidor" });
+  }
+};
+
+module.exports.getMyTournamentPairs = getMyTournamentPairs;
+module.exports.saveMyTournamentAvailability = saveMyTournamentAvailability;
 
 module.exports.getPublicTournaments = getPublicTournaments;
 module.exports.getPublicTournament = getPublicTournament;

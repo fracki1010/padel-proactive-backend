@@ -1,5 +1,6 @@
 const { tenantFilter } = require("../middleware/auth.middleware");
 const service = require("../services/tournament.service");
+const schedule = require("../services/tournamentSchedule.service");
 
 // Every tournament read/write is scoped to the admin's club. A user without a
 // company (super_admin) cannot use the tenant module, mirroring announcements.
@@ -223,7 +224,61 @@ const scheduleMatch = withCompany((req, companyId) =>
   }),
 );
 
+// ── Zones, playoff and schedule ─────────────────────────────────────────────
+
+const generateZones = withCompany((req, companyId) =>
+  schedule.generateZones({ companyId, tournamentId: req.params.id, categoryId: req.params.categoryId }),
+);
+
+const getZones = withCompany((req, companyId) =>
+  schedule.getZones({ companyId, tournamentId: req.params.id, categoryId: req.params.categoryId }),
+);
+
+const recordZoneResult = withCompany((req, companyId) =>
+  schedule.recordZoneResult({
+    companyId,
+    tournamentId: req.params.id,
+    categoryId: req.params.categoryId,
+    matchId: req.params.matchId,
+    input: req.body || {},
+  }),
+);
+
+const generatePlayoff = withCompany((req, companyId) =>
+  schedule.generatePlayoff({ companyId, tournamentId: req.params.id, categoryId: req.params.categoryId }),
+);
+
+const proposeSchedule = withCompany((req, companyId) =>
+  schedule.proposeForTournament({ companyId, tournamentId: req.params.id }),
+);
+
+const confirmScheduledMatch = withCompany((req, companyId) =>
+  schedule.confirmMatch({
+    companyId,
+    tournamentId: req.params.id,
+    kind: req.params.kind,
+    matchId: req.params.matchId,
+  }),
+);
+
+const pickScheduledMatch = withCompany((req, companyId) =>
+  schedule.pickMatchTime({
+    companyId,
+    tournamentId: req.params.id,
+    kind: req.params.kind,
+    matchId: req.params.matchId,
+    input: req.body || {},
+  }),
+);
+
 module.exports = {
+  generateZones,
+  getZones,
+  recordZoneResult,
+  generatePlayoff,
+  proposeSchedule,
+  confirmScheduledMatch,
+  pickScheduledMatch,
   listTournaments,
   getTournament,
   getBlockedCourts,

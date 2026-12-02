@@ -101,6 +101,24 @@ const validateTournamentInput = (body = {}, { partial = false } = {}) => {
     errors.push('El torneo debe tener al menos una cancha.');
   }
 
+  if (source.zoneCount !== undefined) {
+    if (source.zoneCount === null) {
+      data.zoneCount = null;
+    } else if (!Number.isInteger(source.zoneCount) || source.zoneCount < 1 || source.zoneCount > 26) {
+      errors.push('La cantidad de zonas debe ser un entero entre 1 y 26.');
+    } else {
+      data.zoneCount = source.zoneCount;
+    }
+  }
+
+  if (source.matchDurationMinutes !== undefined) {
+    if (!Number.isInteger(source.matchDurationMinutes) || source.matchDurationMinutes < 30 || source.matchDurationMinutes > 240) {
+      errors.push('La duración del partido debe estar entre 30 y 240 minutos.');
+    } else {
+      data.matchDurationMinutes = source.matchDurationMinutes;
+    }
+  }
+
   if (data.startDate && data.endDate) {
     if (data.endDate < data.startDate) {
       errors.push('La fecha de fin debe ser igual o posterior a la fecha de inicio.');

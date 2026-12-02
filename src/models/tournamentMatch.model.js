@@ -37,6 +37,15 @@ const tournamentMatchSchema = new mongoose.Schema(
       },
     },
     timeSlot: { type: mongoose.Schema.Types.ObjectId, ref: "TimeSlot", default: null },
+    // Playoff matches are the only ones stored here; zone matches live in TournamentZoneMatch.
+    // Scheduling state is separate from the bracket status so a bracket never changes when times do.
+    startTime: { type: String, default: null },
+    endTime: { type: String, default: null },
+    scheduleStatus: {
+      type: String,
+      enum: ["unscheduled", "proposed", "confirmed", "pending"],
+      default: "unscheduled",
+    },
   },
   { timestamps: true },
 );
