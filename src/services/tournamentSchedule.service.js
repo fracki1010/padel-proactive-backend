@@ -19,6 +19,9 @@ const { normalizePhone } = require('../utils/identityNormalization');
 const { toUtcDate } = require('./tournamentBlocking.service');
 const {
   buildZoneFixtures,
+  buildRoundsZoneFixtures,
+  crossingsFromRoundOne,
+  playoffCrossingsSixteen,
   computeZoneStandings,
   playoffCrossings,
   intersectRanges,
@@ -182,7 +185,7 @@ const zoneStandingsOf = async (companyId, tournamentId, categoryId) => {
       teamName: names.get(row.teamId) || 'Por definir',
       position: index + 1,
     }));
-    return { name, complete: zone.played === zone.total, standings: rows };
+    return { name, complete: zone.played === zone.total, total: zone.total, standings: rows };
   });
 };
 
@@ -230,15 +233,22 @@ async function generateZones({ companyId, tournamentId, categoryId }) {
   }
 
   const teams = await TournamentTeam.find({ companyId, tournament: tournamentId, category: categoryId, status: 'registered' }).sort({ createdAt: 1, _id: 1 }).lean();
-  const fixtures = buildZoneFixtures(teams.map((team) => String(team._id)), tournament.zoneCount);
+  const teamIds = teams.map((team) => String(team._id));
+  const rounds = tournament.zoneFormat === 'rounds';
+  const fixtures = rounds
+    ? buildRoundsZoneFixtures(teamIds, tournament.zoneCount)
+    : buildZoneFixtures(teamIds, tournament.zoneCount);
   if (!fixtures.ok) return fail(400, fixtures.error);
 
+  // Rounds format: only the first two matches of each zone exist now; the crossings are
+  // created once both are played (see createRoundTwoIfReady).
+  const firstMatches = (zone) => (rounds ? zone.roundOne : zone.matches);
   await TournamentZoneMatch.deleteMany({ companyId, category: categoryId });
   const documents = fixtures.zones.flatMap((zone) =>
-    zone.matches.map(([teamA, teamB]) => ({ companyId, tournament: tournamentId, category: categoryId, zone: zone.name, teamA, teamB })),
+    firstMatches(zone).map(([teamA, teamB]) => ({ companyId, tournament: tournamentId, category: categoryId, zone: zone.name, round: 1, teamA, teamB })),
   );
   await TournamentZoneMatch.insertMany(documents);
-  return ok(200, { zones: fixtures.zones.map((zone) => ({ name: zone.name, teamIds: zone.teamIds, matches: zone.matches.length })) });
+  return ok(200, { zones: fixtures.zones.map((zone) => ({ name: zone.name, teamIds: zone.teamIds, matches: firstMatches(zone).length })) });
 }
 
 async function getZones({ companyId, tournamentId, categoryId }) {
@@ -252,6 +262,23 @@ async function getZones({ companyId, tournamentId, categoryId }) {
       .lean(),
   ]);
   return ok(200, { zones, matches, playoff });
+}
+
+// Rounds format: once both round-one matches of a zone are played, create its two
+// crossing matches (X and Y). The existence check makes a second call a no-op.
+async function createRoundTwoIfReady({ companyId, tournamentId, categoryId, zone }) {
+  const [roundOne, roundTwoExists] = await Promise.all([
+    TournamentZoneMatch.find({ companyId, category: categoryId, zone, round: 1 }).sort({ _id: 1 }).lean(),
+    TournamentZoneMatch.exists({ companyId, category: categoryId, zone, round: 2 }),
+  ]);
+  if (roundOne.length !== 2 || roundOne.some((match) => match.status !== 'played') || roundTwoExists) return;
+
+  const toResult = (match) => ({ teamA: String(match.teamA), teamB: String(match.teamB), winner: String(match.winner) });
+  const crossings = crossingsFromRoundOne(toResult(roundOne[0]), toResult(roundOne[1]));
+  if (!crossings.ok) return;
+  await TournamentZoneMatch.insertMany(
+    crossings.pairs.map(([teamA, teamB]) => ({ companyId, tournament: tournamentId, category: categoryId, zone, round: 2, teamA, teamB })),
+  );
 }
 
 // Zone result: sets decide the winner, games are optional (game-difference tie-break).
@@ -285,6 +312,9 @@ async function recordZoneResult({ companyId, tournamentId, categoryId, matchId, 
     },
     { new: true, runValidators: true },
   );
+  if (tournament.zoneFormat === 'rounds' && match.round === 1) {
+    await createRoundTwoIfReady({ companyId, tournamentId, categoryId, zone: match.zone });
+  }
   return ok(200, updated);
 }
 
@@ -297,6 +327,7 @@ const playoffPhase = (round, bracketSize) => {
   if (round === total) return 'Final';
   if (round === total - 1) return 'Semifinal';
   if (round === total - 2) return 'Cuartos de final';
+  if (round === total - 3) return 'Octavos de final';
   return `Ronda ${round}`;
 };
 
@@ -372,12 +403,16 @@ async function generatePlayoff({ companyId, tournamentId, categoryId }) {
   const zones = await zoneStandingsOf(companyId, tournamentId, categoryId);
   if (zones.length === 0) return fail(409, 'Todavía no hay zonas armadas.');
   if (!zones.every((zone) => zone.complete)) return fail(409, 'Faltan resultados de zona.');
-  const tied = zones.find((zone) => zone.standings.slice(0, 2).some((row) => row.needsDraw));
+  const rounds = tournament.zoneFormat === 'rounds';
+  if (rounds && zones.some((zone) => zone.total !== 4)) return fail(409, 'Faltan partidos de la segunda ronda de zona.');
+  const tied = zones.find((zone) => zone.standings.slice(0, rounds ? 4 : 2).some((row) => row.needsDraw));
   if (tied) return fail(409, `Hay un empate sin resolver en la zona ${tied.name}; no se puede armar la llave.`);
 
-  const qualifiers = zones.map((zone) => ({ zone: zone.name, first: zone.standings[0].teamId, second: zone.standings[1].teamId }));
-  const crossings = playoffCrossings(qualifiers);
+  const crossings = rounds
+    ? playoffCrossingsSixteen(zones.map((zone) => ({ zone: zone.name, placements: zone.standings.map((row) => row.teamId) })))
+    : playoffCrossings(zones.map((zone) => ({ zone: zone.name, first: zone.standings[0].teamId, second: zone.standings[1].teamId })));
   if (!crossings.ok) return fail(400, crossings.error);
+  const bracketSize = rounds ? 16 : 8;
 
   const existing = await TournamentMatch.exists({ companyId, category: categoryId });
   if (existing) return fail(409, 'Esta categoría ya tiene llave.');
@@ -386,15 +421,15 @@ async function generatePlayoff({ companyId, tournamentId, categoryId }) {
   crossings.pairs.forEach(([teamA, teamB], position) => {
     documents.push({ companyId, tournament: tournamentId, category: categoryId, round: 1, position, teamA, teamB, status: 'ready' });
   });
-  [2, 3].forEach((round) => {
-    const count = round === 2 ? 2 : 1;
+  for (let round = 2; round <= Math.log2(bracketSize); round += 1) {
+    const count = bracketSize / 2 ** round;
     for (let position = 0; position < count; position += 1) {
       documents.push({ companyId, tournament: tournamentId, category: categoryId, round, position, status: 'pending' });
     }
-  });
+  }
   await TournamentMatch.insertMany(documents);
-  await TournamentCategory.findOneAndUpdate({ _id: categoryId, companyId }, { bracketSize: 8, status: 'active', bracketStale: false });
-  return ok(200, { bracketSize: 8, crossings: crossings.pairs });
+  await TournamentCategory.findOneAndUpdate({ _id: categoryId, companyId }, { bracketSize, status: 'active', bracketStale: false });
+  return ok(200, { bracketSize, crossings: crossings.pairs });
 }
 
 // The client's own pairs in this tournament: a pair is theirs when one of its

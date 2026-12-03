@@ -11,6 +11,9 @@ const tournamentZoneMatchSchema = new mongoose.Schema(
     tournament: { type: mongoose.Schema.Types.ObjectId, ref: "Tournament", required: true },
     category: { type: mongoose.Schema.Types.ObjectId, ref: "TournamentCategory", required: true },
     zone: { type: String, required: true, trim: true, uppercase: true },
+    // Rounds format: 1 for the zone's first two matches, 2 for the crossings.
+    // Round-robin matches are always round 1.
+    round: { type: Number, default: 1, min: 1, max: 2 },
     teamA: { type: mongoose.Schema.Types.ObjectId, ref: "TournamentTeam", required: true },
     teamB: { type: mongoose.Schema.Types.ObjectId, ref: "TournamentTeam", required: true },
     // Sets won by each side, and optional game totals for the game-difference tie-break.

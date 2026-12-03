@@ -38,6 +38,9 @@ const tournamentSchema = new mongoose.Schema(
     // Zone format chosen by the admin: how many zones the teams are split into.
     // null = no zone phase (single-elimination only).
     zoneCount: { type: Number, default: null, min: 1, max: 26 },
+    // round_robin: zones of three, every pair meets once. rounds: zones of four,
+    // two rounds plus two crossing matches. Existing tournaments keep round_robin.
+    zoneFormat: { type: String, enum: ["round_robin", "rounds"], default: "round_robin" },
     // Length of one proposed match, in minutes.
     matchDurationMinutes: { type: Number, default: 90, min: 30, max: 240 },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "Admin", default: null },

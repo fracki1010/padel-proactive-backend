@@ -8,6 +8,7 @@ const Tournament = require('../models/tournament.model');
 const TournamentCategory = require('../models/tournamentCategory.model');
 const TournamentTeam = require('../models/tournamentTeam.model');
 const TournamentMatch = require('../models/tournamentMatch.model');
+const TournamentZoneMatch = require('../models/tournamentZoneMatch.model');
 const Court = require('../models/court.model');
 const TimeSlot = require('../models/timeSlot.model');
 const Booking = require('../models/booking.model');
@@ -108,6 +109,14 @@ const validateTournamentInput = (body = {}, { partial = false } = {}) => {
       errors.push('La cantidad de zonas debe ser un entero entre 1 y 26.');
     } else {
       data.zoneCount = source.zoneCount;
+    }
+  }
+
+  if (source.zoneFormat !== undefined) {
+    if (!['round_robin', 'rounds'].includes(source.zoneFormat)) {
+      errors.push('El formato de zonas debe ser "round_robin" o "rounds".');
+    } else {
+      data.zoneFormat = source.zoneFormat;
     }
   }
 
@@ -407,6 +416,12 @@ async function updateTournament({ companyId, id, input, confirmConflicts = false
     if (conflicts.length > 0 && confirmConflicts !== true) {
       return fail(409, 'Hay reservas existentes en las canchas y fechas del torneo.', { conflicts });
     }
+  }
+
+  // The zone format cannot change once zone matches exist; the zones must be cleared first.
+  if (data.zoneFormat !== undefined && data.zoneFormat !== (parent.tournament.zoneFormat || 'round_robin')) {
+    const hasZones = await TournamentZoneMatch.exists({ companyId, tournament: id });
+    if (hasZones) return fail(409, 'No se puede cambiar el formato de zonas después de armarlas.');
   }
 
   const updated = await Tournament.findOneAndUpdate({ _id: id, companyId }, data, {

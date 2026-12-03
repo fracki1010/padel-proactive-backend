@@ -49,6 +49,44 @@ const buildZoneFixtures = (teamIds, zoneCount) => {
   return { ok: true, zones };
 };
 
+// T1 (rounds format) — zones of four. Round one is A (first against second) and
+// B (third against fourth). The crossing matches X and Y need the round-one
+// results, so they are built by crossingsFromRoundOne once both are decided.
+const ROUNDS_ZONE_SIZE = 4;
+
+const buildRoundsZoneFixtures = (teamIds, zoneCount) => {
+  if (!Number.isInteger(zoneCount) || zoneCount < 1 || zoneCount > 26) {
+    return fail('Cantidad de zonas inválida.');
+  }
+  if (teamIds.length !== zoneCount * ROUNDS_ZONE_SIZE) {
+    return fail('El formato de rondas necesita zonas de cuatro parejas.');
+  }
+  const zones = [];
+  for (let index = 0; index < zoneCount; index += 1) {
+    const ids = teamIds.slice(index * ROUNDS_ZONE_SIZE, (index + 1) * ROUNDS_ZONE_SIZE);
+    zones.push({
+      name: String.fromCharCode(65 + index),
+      teamIds: ids,
+      roundOne: [[ids[0], ids[1]], [ids[2], ids[3]]],
+    });
+  }
+  return { ok: true, zones };
+};
+
+// T1 (rounds format) — the crossing matches of a zone. X is the winner of match A
+// against the loser of match B; Y is the loser of A against the winner of B.
+const crossingsFromRoundOne = (resultA, resultB) => {
+  const split = (result) => {
+    if (!result || (result.winner !== result.teamA && result.winner !== result.teamB)) return null;
+    const loser = result.winner === result.teamA ? result.teamB : result.teamA;
+    return { winner: result.winner, loser };
+  };
+  const a = split(resultA);
+  const b = split(resultB);
+  if (!a || !b) return fail('Faltan resultados de la primera ronda.');
+  return { ok: true, pairs: [[a.winner, b.loser], [a.loser, b.winner]] };
+};
+
 // T2 — standings. Order: wins, set difference, game difference (only when every
 // result carries game scores). A row that still ties with another needs a draw.
 // `drawOrder` is the admin's manual order for tied teams. It only breaks ties
@@ -151,6 +189,28 @@ const playoffCrossings = (qualifiers) => {
       [d.first, b.second],
     ],
   };
+};
+
+// T3 (octavos) — sixteen pairs from four zones of four. First and second follow the
+// quarterfinal pattern; third and fourth cross among themselves in the same pattern.
+// Each qualifier carries `placements`: its zone's four teams in final order.
+const playoffCrossingsSixteen = (qualifiers) => {
+  const byZone = new Map(qualifiers.map((entry) => [entry.zone, entry.placements]));
+  const complete = qualifiers.length === 4 && PLAYOFF_ZONES.every((zone) => byZone.get(zone)?.length === 4);
+  if (!complete) {
+    return fail('La llave de octavos necesita 16 clasificados: cuatro zonas (A a D) con cuatro parejas cada una.');
+  }
+  const [a, b, c, d] = PLAYOFF_ZONES.map((zone) => byZone.get(zone));
+  const pairs = [];
+  for (const rank of [0, 2]) {
+    pairs.push(
+      [a[rank], c[rank + 1]],
+      [b[rank], d[rank + 1]],
+      [c[rank], a[rank + 1]],
+      [d[rank], b[rank + 1]],
+    );
+  }
+  return { ok: true, pairs };
 };
 
 // T4 — availability. Overlapping or touching ranges on the same day become one.
@@ -321,8 +381,11 @@ const proposeSchedule = ({ matches, availability, courts, durationMinutes, stepM
 
 module.exports = {
   buildZoneFixtures,
+  buildRoundsZoneFixtures,
+  crossingsFromRoundOne,
   computeZoneStandings,
   playoffCrossings,
+  playoffCrossingsSixteen,
   mergeRanges,
   intersectRanges,
   proposeSchedule,
