@@ -307,6 +307,11 @@ test('the club day window spans its active slots, with 00:00 read as midnight', 
   const { clubDayWindow } = require('../services/tournamentScheduling');
   assert.deepEqual(clubDayWindow([{ startTime: '16:00', endTime: '17:30' }, { startTime: '20:00', endTime: '00:00' }]), { start: '16:00', end: '24:00' });
   assert.equal(clubDayWindow([]), null);
+  // Overnight slots (end 00:30) run the day to midnight, not to 23:00.
+  assert.deepEqual(
+    clubDayWindow([{ startTime: '14:00', endTime: '15:30' }, { startTime: '21:30', endTime: '23:00' }, { startTime: '23:00', endTime: '00:30' }]),
+    { start: '14:00', end: '24:00' },
+  );
 });
 
 test('free time is the window minus the blocks, per tournament date', () => {

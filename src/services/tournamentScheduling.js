@@ -220,14 +220,19 @@ const validateAvailabilityRanges = (ranges, { startDate, endDate }) => {
   return { ok: true, ranges: mergeRanges(ranges) };
 };
 
-// The club's day window: the span of its active time slots. An end of 00:00 means
-// midnight. Returns null when the club has no active slot.
+// The club's day window: the span of its active time slots. A slot that ends at or
+// before its start runs past midnight, so the day runs to 24:00. Tournament matches
+// never cross midnight (the same rule the manual pick applies), so the post-midnight
+// part of such a slot only counts for matches that end by 24:00. Returns null when
+// the club has no active slot.
 const clubDayWindow = (slots) => {
   if (!slots.length) return null;
   const startMinutes = Math.min(...slots.map((slot) => toMinutes(slot.startTime)));
-  const endMinutes = Math.max(
-    ...slots.map((slot) => (toMinutes(slot.endTime) === 0 ? 24 * 60 : toMinutes(slot.endTime))),
-  );
+  const endOf = (slot) => {
+    const end = toMinutes(slot.endTime);
+    return end <= toMinutes(slot.startTime) ? 24 * 60 : end;
+  };
+  const endMinutes = Math.max(...slots.map(endOf));
   return { start: toClock(startMinutes), end: toClock(endMinutes) };
 };
 
