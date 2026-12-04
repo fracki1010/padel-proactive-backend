@@ -246,7 +246,7 @@ test('a player block removes that time from the pair', { skip: SKIP }, async () 
   assert.ok(other);
 });
 
-test('a pair with a player who saved nothing stays pending', { skip: SKIP }, async () => {
+test('a pair with a player who saved nothing is proposed and flagged as unverified', { skip: SKIP }, async () => {
   const { tournament, category } = await newTournament({ name: 'Copa sin carga' });
   const [a, b] = await Promise.all([
     newTeam(tournament, category, 'Sin1', '5491100000031'),
@@ -259,7 +259,8 @@ test('a pair with a player who saved nothing stays pending', { skip: SKIP }, asy
 
   const proposal = await schedule.proposeForTournament({ companyId, tournamentId: tournament._id });
   assert.equal(proposal.ok, true, proposal.error);
-  assert.equal(proposal.data.proposed, 0);
+  assert.ok(proposal.data.proposed > 0);
+  assert.ok(proposal.data.unverified > 0);
   assert.ok(b);
 });
 

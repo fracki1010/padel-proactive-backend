@@ -365,9 +365,9 @@ async function matchesOfTeams(companyId, tournamentId, teamIds) {
 }
 
 // Free time of every pair that has both players' blocks saved: the intersection of
-// the two players' free time. A pair with a player who has not saved anything is
-// left out, so its matches stay pending.
-async function pairFreeRanges(companyId, tournament, teamIds) {
+// the two players' free time. With missingAsFree, a player who has not saved anything
+// counts as free all club day, and the team is reported in `unverified`.
+async function pairFreeRanges(companyId, tournament, teamIds, { missingAsFree = false, unverified = new Set() } = {}) {
   const filter = { companyId, tournament: tournament._id };
   if (teamIds) filter.team = { $in: teamIds };
   const [records, slots] = await Promise.all([
@@ -378,6 +378,7 @@ async function pairFreeRanges(companyId, tournament, teamIds) {
   if (!window) return new Map();
 
   const dates = dayList(dateOnly(tournament.startDate), dateOnly(tournament.endDate));
+  const freeAllDay = freeFromBlocks(dates, window, []);
   const byTeam = new Map();
   for (const record of records) {
     const key = String(record.team);
@@ -386,8 +387,13 @@ async function pairFreeRanges(companyId, tournament, teamIds) {
   }
 
   const free = new Map();
-  for (const [teamId, players] of byTeam) {
-    if (players[1] && players[2]) free.set(teamId, intersectRanges(players[1], players[2]));
+  for (const teamId of teamIds ? teamIds.map(String) : byTeam.keys()) {
+    const players = byTeam.get(teamId) || {};
+    if (!players[1] || !players[2]) {
+      if (!missingAsFree) continue;
+      unverified.add(teamId);
+    }
+    free.set(teamId, intersectRanges(players[1] || freeAllDay, players[2] || freeAllDay));
   }
   return free;
 }
@@ -524,10 +530,9 @@ async function proposeForTournament({ companyId, tournamentId }) {
   if (tournament.status !== 'in_progress') return fail(409, 'El torneo debe estar en curso para proponer horarios.');
   if (!(tournament.courts || []).length) return fail(400, 'Asigná canchas al torneo antes de proponer horarios.');
 
-  const [zoneMatches, playoffMatches, availabilityRecords, occupancy] = await Promise.all([
+  const [zoneMatches, playoffMatches, occupancy] = await Promise.all([
     TournamentZoneMatch.find({ companyId, tournament: tournamentId, scheduleStatus: { $ne: 'confirmed' }, status: 'pending' }).sort({ zone: 1, _id: 1 }).lean(),
     TournamentMatch.find({ companyId, tournament: tournamentId, status: 'ready', scheduleStatus: { $ne: 'confirmed' } }).sort({ round: 1, position: 1 }).lean(),
-    pairFreeRanges(companyId, tournament),
     courtOccupancy(companyId, tournament),
   ]);
 
@@ -535,7 +540,12 @@ async function proposeForTournament({ companyId, tournamentId }) {
     ...zoneMatches.map((match) => ({ kind: 'zone', doc: match })),
     ...playoffMatches.map((match) => ({ kind: 'playoff', doc: match })),
   ];
-  const availability = Object.fromEntries(availabilityRecords);
+  const teamIds = [...new Set(entries.flatMap(({ doc }) => [String(doc.teamA), String(doc.teamB)]))];
+  const unverified = new Set();
+  const availability = Object.fromEntries(
+    await pairFreeRanges(companyId, tournament, teamIds, { missingAsFree: true, unverified }),
+  );
+  let unverifiedProposed = 0;
 
   const results = proposeSchedule({
     matches: entries.map(({ kind, doc }) => ({ id: `${kind}:${doc._id}`, teamA: String(doc.teamA), teamB: String(doc.teamB) })),
@@ -552,6 +562,7 @@ async function proposeForTournament({ companyId, tournamentId }) {
     const result = results[index];
     const Model = kind === 'zone' ? TournamentZoneMatch : TournamentMatch;
     if (result.status === 'proposed') {
+      if (unverified.has(String(doc.teamA)) || unverified.has(String(doc.teamB))) unverifiedProposed += 1;
       await Model.updateOne({ _id: doc._id, companyId }, {
         scheduleStatus: 'proposed',
         date: result.date,
@@ -565,7 +576,7 @@ async function proposeForTournament({ companyId, tournamentId }) {
     }
   }
   const proposed = results.filter((result) => result.status === 'proposed').length;
-  return ok(200, { proposed, pending });
+  return ok(200, { proposed, pending, unverified: unverifiedProposed });
 }
 
 const findScheduled = async (companyId, tournamentId, kind, matchId) => {
