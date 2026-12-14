@@ -7,6 +7,7 @@
 const Tournament = require('../models/tournament.model');
 const TournamentCategory = require('../models/tournamentCategory.model');
 const TournamentTeam = require('../models/tournamentTeam.model');
+const TournamentAvailability = require('../models/tournamentAvailability.model');
 const TournamentMatch = require('../models/tournamentMatch.model');
 const TournamentZoneMatch = require('../models/tournamentZoneMatch.model');
 const Court = require('../models/court.model');
@@ -17,6 +18,7 @@ const SlotLock = require('../models/slotLock.model');
 const User = require('../models/user.model');
 const { applyPlayers } = require('./tournamentPlayers');
 const { computeCategoryRanking } = require('./tournamentRanking');
+const { categoryLevel, blockingLevel } = require('./tournamentCategoryLevel');
 const { normalizePhone } = require('../utils/identityNormalization');
 
 // Club-scoped client lookups for the player rules (spec R1–R2). Tenant-scoped
@@ -557,11 +559,32 @@ async function deleteCategory({ companyId, tournamentId, categoryId }) {
 
 // ── Teams ───────────────────────────────────────────────────────────────────
 
+// Each player counts as loaded once a record exists for them (even an empty one).
+const availabilityStatus = (loadedPlayers) => {
+  const loaded = [1, 2].filter((player) => loadedPlayers.includes(player)).length;
+  if (loaded === 2) return 'complete';
+  return loaded === 1 ? 'partial' : 'none';
+};
+
 async function listTeams({ companyId, tournamentId, categoryId }) {
   const parent = await ensureCategory(companyId, tournamentId, categoryId);
   if (parent.error) return parent.error;
-  const data = await TournamentTeam.find({ companyId, tournament: tournamentId, category: categoryId })
+  const teams = await TournamentTeam.find({ companyId, tournament: tournamentId, category: categoryId })
     .sort({ seed: 1, createdAt: 1 });
+  const records = await TournamentAvailability.find({
+    companyId,
+    tournament: tournamentId,
+    team: { $in: teams.map((team) => team._id) },
+  }).select('team player').lean();
+  const loadedByTeam = new Map();
+  for (const record of records) {
+    const key = String(record.team);
+    loadedByTeam.set(key, [...(loadedByTeam.get(key) || []), record.player]);
+  }
+  const data = teams.map((team) => ({
+    ...team.toJSON(),
+    availability: availabilityStatus(loadedByTeam.get(String(team._id)) || []),
+  }));
   return ok(200, data);
 }
 
@@ -569,6 +592,37 @@ const registeredTeams = async (companyId, tournamentId, categoryId) => {
   const teams = await TournamentTeam.find({ companyId, tournament: tournamentId, category: categoryId });
   return teams.filter((team) => !team.status || team.status === 'registered');
 };
+
+// A player who already played in a higher category cannot enter a lower one.
+// Players are matched by linked account or, when there is none, by phone.
+async function lowerLevelBlock({ companyId, categoryId, players }) {
+  const userIds = [players.player1UserId, players.player2UserId].filter(Boolean);
+  const phones = [players.player1Phone, players.player2Phone].filter(Boolean);
+  const clauses = [
+    ...(userIds.length ? [{ player1UserId: { $in: userIds } }, { player2UserId: { $in: userIds } }] : []),
+    ...(phones.length ? [{ player1Phone: { $in: phones } }, { player2Phone: { $in: phones } }] : []),
+  ];
+  if (!clauses.length) return null;
+  const teams = await TournamentTeam.find({ companyId, $or: clauses }).select('_id category').lean();
+  if (!teams.length) return null;
+  const teamIds = teams.map((team) => team._id);
+  const playedFilter = { companyId, status: 'played', $or: [{ teamA: { $in: teamIds } }, { teamB: { $in: teamIds } }] };
+  const [matches, zoneMatches] = await Promise.all([
+    TournamentMatch.find(playedFilter).select('teamA teamB').lean(),
+    TournamentZoneMatch.find(playedFilter).select('teamA teamB').lean(),
+  ]);
+  const playedIds = new Set([...matches, ...zoneMatches].flatMap((match) => [String(match.teamA), String(match.teamB)]));
+  const playedCategoryIds = teams.filter((team) => playedIds.has(String(team._id))).map((team) => team.category);
+  if (!playedCategoryIds.length) return null;
+  const [target, played] = await Promise.all([
+    TournamentCategory.findOne({ companyId, _id: categoryId }).select('name').lean(),
+    TournamentCategory.find({ companyId, _id: { $in: playedCategoryIds } }).select('name').lean(),
+  ]);
+  const level = blockingLevel(categoryLevel(target?.name), played.map((category) => categoryLevel(category.name)));
+  if (level === null) return null;
+  const higher = played.find((category) => categoryLevel(category.name) === level);
+  return fail(409, `Un jugador ya jugó en "${higher.name}" y no puede inscribirse en una categoría más baja ("${target.name}").`);
+}
 
 async function createTeam({ companyId, tournamentId, categoryId, input }) {
   const parent = await ensureCategory(companyId, tournamentId, categoryId);
@@ -579,6 +633,8 @@ async function createTeam({ companyId, tournamentId, categoryId, input }) {
   if (players.error) return fail(400, players.error);
   Object.assign(data, players.data);
   if (await categoryFrozen(companyId, categoryId)) return fail(409, FROZEN_BRACKET);
+  const levelBlock = await lowerLevelBlock({ companyId, categoryId, players: data });
+  if (levelBlock) return levelBlock;
 
   const teams = await TournamentTeam.find({ companyId, tournament: tournamentId, category: categoryId });
   const active = teams.filter((team) => !team.status || team.status === 'registered');
@@ -629,6 +685,11 @@ async function updateTeam({ companyId, tournamentId, categoryId, teamId, input }
   });
   if (players.error) return fail(400, players.error);
   Object.assign(data, players.data);
+  const playersChanged = ['player1UserId', 'player2UserId', 'player1Phone', 'player2Phone'].some((key) => data[key] !== undefined);
+  if (playersChanged) {
+    const levelBlock = await lowerLevelBlock({ companyId, categoryId, players: { ...plain(parent.team), ...data } });
+    if (levelBlock) return levelBlock;
+  }
   // Keep the team name in sync when the players change; other edits keep their name.
   if (data.player1Name !== undefined || data.player2Name !== undefined) {
     const merged = { ...plain(parent.team), ...data };
@@ -1085,6 +1146,7 @@ module.exports = {
   updateCategory,
   deleteCategory,
   listTeams,
+  availabilityStatus,
   createTeam,
   updateTeam,
   deleteTeam,

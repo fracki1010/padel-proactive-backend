@@ -11,6 +11,7 @@ const TournamentZoneMatch = require('../models/tournamentZoneMatch.model');
 const Court = require('../models/court.model');
 const TimeSlot = require('../models/timeSlot.model');
 const { computeCategoryRanking } = require('./tournamentRanking');
+const { categoryLevel } = require('./tournamentCategoryLevel');
 const { toBracketResponse } = require('./tournament.service');
 
 const PUBLIC_STATUSES = ['in_progress', 'finished'];
@@ -187,12 +188,34 @@ const buildClubRanking = ({ teams, matches }) => {
   }));
 };
 
+// One ranking per category name, across the club's tournaments. Rows keep the
+// same shape plus `category` and `level`, so higher levels come first.
 const getClubRanking = async ({ companyId }) => {
-  const [teams, matches] = await Promise.all([
+  const [teams, matches, categories] = await Promise.all([
     TournamentTeam.find({ companyId }),
     TournamentMatch.find({ companyId, status: 'played' }),
+    TournamentCategory.find({ companyId }).select('name').lean(),
   ]);
-  return { ok: true, status: 200, data: buildClubRanking({ teams, matches }) };
+  const categoryById = new Map(categories.map((category) => [String(category._id), category.name.trim()]));
+  const groups = new Map();
+  const keyOfTeam = new Map();
+  for (const team of teams) {
+    const name = categoryById.get(String(team.category));
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (!groups.has(key)) groups.set(key, { name, level: categoryLevel(name), teams: [], matches: [] });
+    groups.get(key).teams.push(team);
+    keyOfTeam.set(String(team._id), key);
+  }
+  for (const match of matches) {
+    const group = groups.get(keyOfTeam.get(String(match.teamA)));
+    if (group) group.matches.push(match);
+  }
+  const ordered = [...groups.values()].sort((a, b) => (a.level ?? 99) - (b.level ?? 99) || a.name.localeCompare(b.name));
+  const data = ordered.flatMap((group) =>
+    buildClubRanking({ teams: group.teams, matches: group.matches }).map((row) => ({ ...row, category: group.name, level: group.level })),
+  );
+  return { ok: true, status: 200, data };
 };
 
 module.exports = {
