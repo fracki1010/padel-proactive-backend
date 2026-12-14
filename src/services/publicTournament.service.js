@@ -194,7 +194,7 @@ const getClubRanking = async ({ companyId }) => {
   const [teams, matches, categories] = await Promise.all([
     TournamentTeam.find({ companyId }),
     TournamentMatch.find({ companyId, status: 'played' }),
-    TournamentCategory.find({ companyId }).select('name').lean(),
+    TournamentCategory.find({ companyId }).lean(),
   ]);
   const categoryById = new Map(categories.map((category) => [String(category._id), category.name.trim()]));
   const groups = new Map();

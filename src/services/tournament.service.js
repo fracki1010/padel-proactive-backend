@@ -575,14 +575,14 @@ async function listTeams({ companyId, tournamentId, categoryId }) {
     companyId,
     tournament: tournamentId,
     team: { $in: teams.map((team) => team._id) },
-  }).select('team player').lean();
+  }).lean();
   const loadedByTeam = new Map();
   for (const record of records) {
     const key = String(record.team);
     loadedByTeam.set(key, [...(loadedByTeam.get(key) || []), record.player]);
   }
   const data = teams.map((team) => ({
-    ...team.toJSON(),
+    ...plain(team),
     availability: availabilityStatus(loadedByTeam.get(String(team._id)) || []),
   }));
   return ok(200, data);
@@ -603,20 +603,20 @@ async function lowerLevelBlock({ companyId, categoryId, players }) {
     ...(phones.length ? [{ player1Phone: { $in: phones } }, { player2Phone: { $in: phones } }] : []),
   ];
   if (!clauses.length) return null;
-  const teams = await TournamentTeam.find({ companyId, $or: clauses }).select('_id category').lean();
+  const teams = await TournamentTeam.find({ companyId, $or: clauses }).lean();
   if (!teams.length) return null;
   const teamIds = teams.map((team) => team._id);
   const playedFilter = { companyId, status: 'played', $or: [{ teamA: { $in: teamIds } }, { teamB: { $in: teamIds } }] };
   const [matches, zoneMatches] = await Promise.all([
-    TournamentMatch.find(playedFilter).select('teamA teamB').lean(),
-    TournamentZoneMatch.find(playedFilter).select('teamA teamB').lean(),
+    TournamentMatch.find(playedFilter).lean(),
+    TournamentZoneMatch.find(playedFilter).lean(),
   ]);
   const playedIds = new Set([...matches, ...zoneMatches].flatMap((match) => [String(match.teamA), String(match.teamB)]));
   const playedCategoryIds = teams.filter((team) => playedIds.has(String(team._id))).map((team) => team.category);
   if (!playedCategoryIds.length) return null;
   const [target, played] = await Promise.all([
-    TournamentCategory.findOne({ companyId, _id: categoryId }).select('name').lean(),
-    TournamentCategory.find({ companyId, _id: { $in: playedCategoryIds } }).select('name').lean(),
+    TournamentCategory.findOne({ companyId, _id: categoryId }),
+    TournamentCategory.find({ companyId, _id: { $in: playedCategoryIds } }).lean(),
   ]);
   const level = blockingLevel(categoryLevel(target?.name), played.map((category) => categoryLevel(category.name)));
   if (level === null) return null;
