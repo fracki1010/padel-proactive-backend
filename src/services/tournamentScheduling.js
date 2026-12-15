@@ -259,6 +259,8 @@ const intersectRanges = (rangesA, rangesB) => {
 // Availability sent by a player. Every range is checked against the tournament
 // dates; a bad range refuses the whole save so nothing half-valid is stored.
 const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/;
+// A range may end at 24:00 (end of day); it can never start there.
+const CLOCK_END = /^(([01]\d|2[0-3]):[0-5]\d|24:00)$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_RANGES = 60;
 
@@ -267,7 +269,7 @@ const validateAvailabilityRanges = (ranges, { startDate, endDate }) => {
     return fail('Enviá hasta 60 franjas horarias.');
   }
   for (const range of ranges) {
-    if (!DATE.test(range?.date) || !CLOCK.test(range?.start) || !CLOCK.test(range?.end)) {
+    if (!DATE.test(range?.date) || !CLOCK.test(range?.start) || !CLOCK_END.test(range?.end)) {
       return fail('Cada franja necesita fecha YYYY-MM-DD y horas HH:MM.');
     }
     if (range.date < startDate || range.date > endDate) {
@@ -379,7 +381,26 @@ const proposeSchedule = ({ matches, availability, courts, durationMinutes, stepM
   });
 };
 
+// Blocked ranges for each date: the complement of the times the pair CAN play that
+// day. A date with no available window is blocked all day. Blocks run 00:00-24:00.
+const blocksFromAvailable = (dates, availableByDate) => {
+  const blocks = [];
+  for (const date of dates) {
+    const windows = (availableByDate[date] || [])
+      .map((range) => [toMinutes(range.start), toMinutes(range.end)])
+      .sort((x, y) => x[0] - y[0]);
+    let cursor = 0;
+    for (const [start, end] of windows) {
+      if (start > cursor) blocks.push({ date, start: toClock(cursor), end: toClock(start) });
+      cursor = Math.max(cursor, end);
+    }
+    if (cursor < 24 * 60) blocks.push({ date, start: toClock(cursor), end: toClock(24 * 60) });
+  }
+  return blocks;
+};
+
 module.exports = {
+  blocksFromAvailable,
   buildZoneFixtures,
   buildRoundsZoneFixtures,
   crossingsFromRoundOne,

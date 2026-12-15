@@ -27,6 +27,7 @@ const {
   intersectRanges,
   proposeSchedule,
   validateAvailabilityRanges,
+  blocksFromAvailable,
   pairOwnsPhone,
   clubDayWindow,
   freeFromBlocks,
@@ -536,7 +537,9 @@ async function getTeamAvailabilityForAdmin({ companyId, tournamentId, teamId }) 
   return ok(200, { teamId: String(team._id), players: { 1: ranges(1), 2: ranges(2) } });
 }
 
-// Admin writes the blocked times of one player slot. Same rules as the player flow.
+// Admin writes when one player slot CAN play, per tournament date. `days` lists the
+// playable windows of each date; a date left out (or with no window) is blocked all
+// day. The stored record keeps the blocked complement, the same shape the player uses.
 async function saveTeamAvailabilityForAdmin({ companyId, tournamentId, teamId, player, input = {} }) {
   const tournament = await loadTournament(companyId, tournamentId);
   if (!tournament) return fail(404, 'Torneo no encontrado.');
@@ -547,10 +550,16 @@ async function saveTeamAvailabilityForAdmin({ companyId, tournamentId, teamId, p
     : null;
   if (!team) return fail(404, 'Pareja no encontrada.');
 
-  const validated = validateAvailabilityRanges(input.ranges, {
-    startDate: dateOnly(tournament.startDate),
-    endDate: dateOnly(tournament.endDate),
-  });
+  const bounds = { startDate: dateOnly(tournament.startDate), endDate: dateOnly(tournament.endDate) };
+  const dates = dayList(bounds.startDate, bounds.endDate);
+  const days = Array.isArray(input.days) ? input.days : [];
+  const windows = days.flatMap((day) => (Array.isArray(day?.available) ? day.available.map((range) => ({ date: day?.date, start: range?.start, end: range?.end })) : []));
+  const checked = validateAvailabilityRanges(windows, bounds);
+  if (!checked.ok) return fail(400, checked.error);
+
+  const availableByDate = {};
+  for (const window of windows) (availableByDate[window.date] ||= []).push(window);
+  const validated = validateAvailabilityRanges(blocksFromAvailable(dates, availableByDate), bounds);
   if (!validated.ok) return fail(400, validated.error);
 
   await TournamentAvailability.findOneAndUpdate(
