@@ -262,6 +262,20 @@ const proposeSchedule = withCompany((req, companyId) =>
   schedule.proposeForTournament({ companyId, tournamentId: req.params.id }),
 );
 
+const getTeamAvailability = withCompany((req, companyId) =>
+  schedule.getTeamAvailabilityForAdmin({ companyId, tournamentId: req.params.id, teamId: req.params.teamId }),
+);
+
+const saveTeamAvailability = withCompany((req, companyId) =>
+  schedule.saveTeamAvailabilityForAdmin({
+    companyId,
+    tournamentId: req.params.id,
+    teamId: req.params.teamId,
+    player: req.params.player,
+    input: req.body || {},
+  }),
+);
+
 const confirmScheduledMatch = withCompany((req, companyId) =>
   schedule.confirmMatch({
     companyId,
@@ -288,6 +302,8 @@ module.exports = {
   setZoneDraw,
   generatePlayoff,
   proposeSchedule,
+  getTeamAvailability,
+  saveTeamAvailability,
   confirmScheduledMatch,
   pickScheduledMatch,
   listTournaments,

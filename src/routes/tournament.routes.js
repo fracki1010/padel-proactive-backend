@@ -43,6 +43,10 @@ router.post("/:id/categories/:categoryId/zone-matches/:matchId/result", controll
 router.post("/:id/categories/:categoryId/zones/:zone/draw", controller.setZoneDraw);
 router.post("/:id/categories/:categoryId/playoff", controller.generatePlayoff);
 router.post("/:id/schedule/propose", controller.proposeSchedule);
+
+// Admin edits a pair's blocked times, player slot 1 or 2.
+router.get("/:id/categories/:categoryId/teams/:teamId/availability", controller.getTeamAvailability);
+router.put("/:id/categories/:categoryId/teams/:teamId/availability/:player", controller.saveTeamAvailability);
 router.post("/:id/schedule/:kind/:matchId/confirm", controller.confirmScheduledMatch);
 router.post("/:id/schedule/:kind/:matchId/pick", controller.pickScheduledMatch);
 

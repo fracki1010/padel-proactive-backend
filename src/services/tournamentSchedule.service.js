@@ -523,6 +523,44 @@ async function saveMyAvailability({ companyId, tournamentId, clientAccountId, te
   return ok(200, { teamId: String(team._id), player: slot, unavailable: validated.ranges });
 }
 
+// Admin view of a pair's blocked times, one list per player slot (1 and 2).
+async function getTeamAvailabilityForAdmin({ companyId, tournamentId, teamId }) {
+  const tournament = await loadTournament(companyId, tournamentId);
+  if (!tournament) return fail(404, 'Torneo no encontrado.');
+  const team = OBJECT_ID.test(String(teamId))
+    ? await TournamentTeam.findOne({ _id: teamId, companyId, tournament: tournamentId, status: 'registered' }).lean()
+    : null;
+  if (!team) return fail(404, 'Pareja no encontrada.');
+  const records = await TournamentAvailability.find({ companyId, tournament: tournamentId, team: team._id }).lean();
+  const ranges = (player) => records.find((record) => record.player === player)?.ranges || [];
+  return ok(200, { teamId: String(team._id), players: { 1: ranges(1), 2: ranges(2) } });
+}
+
+// Admin writes the blocked times of one player slot. Same rules as the player flow.
+async function saveTeamAvailabilityForAdmin({ companyId, tournamentId, teamId, player, input = {} }) {
+  const tournament = await loadTournament(companyId, tournamentId);
+  if (!tournament) return fail(404, 'Torneo no encontrado.');
+  if (!['draft', 'in_progress'].includes(tournament.status)) return fail(409, LOCKED);
+  if (![1, 2].includes(Number(player))) return fail(400, 'El jugador debe ser 1 o 2.');
+  const team = OBJECT_ID.test(String(teamId))
+    ? await TournamentTeam.findOne({ _id: teamId, companyId, tournament: tournamentId, status: 'registered' }).lean()
+    : null;
+  if (!team) return fail(404, 'Pareja no encontrada.');
+
+  const validated = validateAvailabilityRanges(input.ranges, {
+    startDate: dateOnly(tournament.startDate),
+    endDate: dateOnly(tournament.endDate),
+  });
+  if (!validated.ok) return fail(400, validated.error);
+
+  await TournamentAvailability.findOneAndUpdate(
+    { companyId, tournament: tournamentId, team: team._id, player: Number(player) },
+    { ranges: validated.ranges },
+    { upsert: true, new: true, runValidators: true },
+  );
+  return ok(200, { teamId: String(team._id), player: Number(player), unavailable: validated.ranges });
+}
+
 // Automatic proposal for every match that still lacks a confirmed time.
 async function proposeForTournament({ companyId, tournamentId }) {
   const tournament = await loadTournament(companyId, tournamentId);
@@ -666,6 +704,8 @@ module.exports = {
   generatePlayoff,
   listMyPairs,
   saveMyAvailability,
+  getTeamAvailabilityForAdmin,
+  saveTeamAvailabilityForAdmin,
   proposeForTournament,
   confirmMatch,
   pickMatchTime,
