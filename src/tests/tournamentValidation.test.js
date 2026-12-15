@@ -103,9 +103,9 @@ test('canTransition only allows the spec transitions', () => {
 // ── Category payload ─────────────────────────────────────────────────────────
 
 test('validateCategoryInput requires a name and an integer maxTeams >= 2', () => {
-  const valid = validateCategoryInput({ name: '  Primera  ', maxTeams: 16, order: 2 });
+  const valid = validateCategoryInput({ name: '  1ra Primera  ', maxTeams: 16, order: 2 });
   assert.deepEqual(valid.errors, []);
-  assert.equal(valid.data.name, 'Primera');
+  assert.equal(valid.data.name, '1ra Primera');
   assert.equal(valid.data.maxTeams, 16);
   assert.equal(valid.data.order, 2);
 

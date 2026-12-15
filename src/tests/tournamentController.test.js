@@ -64,8 +64,8 @@ const resetState = () => {
     },
   ];
   state.categories = [
-    { _id: CATEGORY_A, companyId: COMPANY_A, tournament: TOURNAMENT_A, name: 'Primera', maxTeams: 8, order: 1 },
-    { _id: CATEGORY_B, companyId: COMPANY_B, tournament: TOURNAMENT_B, name: 'Primera', maxTeams: 8, order: 1 },
+    { _id: CATEGORY_A, companyId: COMPANY_A, tournament: TOURNAMENT_A, name: '1ra', maxTeams: 8, order: 1 },
+    { _id: CATEGORY_B, companyId: COMPANY_B, tournament: TOURNAMENT_B, name: '1ra', maxTeams: 8, order: 1 },
   ];
   state.teams = [];
   state.matches = [];
@@ -389,26 +389,26 @@ test('category create/update/delete are scoped through the parent tournament', a
   resetState();
   const foreign = await call(
     controller.createCategory,
-    adminReq(COMPANY_A, { params: { id: TOURNAMENT_B }, body: { name: 'Segunda' } }),
+    adminReq(COMPANY_A, { params: { id: TOURNAMENT_B }, body: { name: '2da' } }),
   );
   assert.equal(foreign.statusCode, 404);
 
   const created = await call(
     controller.createCategory,
-    adminReq(COMPANY_A, { params: { id: TOURNAMENT_A }, body: { name: 'Segunda', maxTeams: 4 } }),
+    adminReq(COMPANY_A, { params: { id: TOURNAMENT_A }, body: { name: '2da', maxTeams: 4 } }),
   );
   assert.equal(created.statusCode, 201);
   assert.equal(created.payload.data.companyId, COMPANY_A);
 
   const duplicate = await call(
     controller.createCategory,
-    adminReq(COMPANY_A, { params: { id: TOURNAMENT_A }, body: { name: ' primera ' } }),
+    adminReq(COMPANY_A, { params: { id: TOURNAMENT_A }, body: { name: ' 1ra ' } }),
   );
   assert.equal(duplicate.statusCode, 400);
 
   const foreignCategory = await call(
     controller.updateCategory,
-    adminReq(COMPANY_A, { params: { id: TOURNAMENT_A, categoryId: CATEGORY_B }, body: { name: 'Otra' } }),
+    adminReq(COMPANY_A, { params: { id: TOURNAMENT_A, categoryId: CATEGORY_B }, body: { name: '3ra Otra' } }),
   );
   assert.equal(foreignCategory.statusCode, 404);
 });
@@ -418,14 +418,14 @@ test('category order is accepted, persisted and drives listing order', async () 
   const params = { id: TOURNAMENT_A };
   const second = await call(
     controller.createCategory,
-    adminReq(COMPANY_A, { params, body: { name: 'Segunda', order: 5 } }),
+    adminReq(COMPANY_A, { params, body: { name: '2da', order: 5 } }),
   );
   assert.equal(second.statusCode, 201);
   assert.equal(second.payload.data.order, 5);
 
   const third = await call(
     controller.createCategory,
-    adminReq(COMPANY_A, { params, body: { name: 'Tercera', order: 2 } }),
+    adminReq(COMPANY_A, { params, body: { name: '3ra', order: 2 } }),
   );
   assert.equal(third.statusCode, 201);
   assert.equal(third.payload.data.order, 2);
@@ -434,7 +434,7 @@ test('category order is accepted, persisted and drives listing order', async () 
   assert.equal(listed.statusCode, 200);
   assert.deepEqual(
     listed.payload.data.map((category) => [category.name, category.order]),
-    [['Primera', 1], ['Tercera', 2], ['Segunda', 5]],
+    [['1ra', 1], ['3ra', 2], ['2da', 5]],
   );
 });
 
@@ -502,7 +502,7 @@ test('the same player may be registered in another category but not the same one
     _id: CATEGORY_A2,
     companyId: COMPANY_A,
     tournament: TOURNAMENT_A,
-    name: 'Segunda',
+    name: '2da',
     maxTeams: 8,
     order: 2,
   });

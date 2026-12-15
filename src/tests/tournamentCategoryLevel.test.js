@@ -4,6 +4,14 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
 const { categoryLevel, blockingLevel } = require('../services/tournamentCategoryLevel');
+const { validateCategoryInput } = require('../services/tournament.service');
+
+test('a category name without its level number is rejected on create and update', () => {
+  assert.equal(validateCategoryInput({ name: 'Tercera firme' }).errors.length, 1);
+  assert.equal(validateCategoryInput({ name: 'Tercera firme' }, { partial: true }).errors.length, 1);
+  assert.equal(validateCategoryInput({ name: '3ra Firme' }).errors.length, 0);
+  assert.equal(validateCategoryInput({ name: '3ra Firme' }).data.name, '3ra Firme');
+});
 
 test('the level is the number that starts the category name', () => {
   assert.equal(categoryLevel('1ra'), 1);

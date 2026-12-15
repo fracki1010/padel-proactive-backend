@@ -148,7 +148,9 @@ const validateCategoryInput = (body = {}, { partial = false } = {}) => {
   if (source.name !== undefined) {
     const name = String(source.name).trim();
     if (!name) errors.push('El nombre de la categoría es obligatorio.');
-    else data.name = name;
+    else if (categoryLevel(name) === null) {
+      errors.push('El nombre de la categoría debe empezar con su número de nivel, por ejemplo "3ra Firme".');
+    } else data.name = name;
   } else if (!partial) errors.push('El nombre de la categoría es obligatorio.');
 
   if (source.maxTeams !== undefined) {
