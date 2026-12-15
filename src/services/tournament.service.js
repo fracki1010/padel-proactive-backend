@@ -499,7 +499,19 @@ const cancelTournament = ({ companyId, id }) => transition({ companyId, id, to: 
 async function listCategories({ companyId, tournamentId }) {
   const parent = await ensureTournament(companyId, tournamentId);
   if (parent.error) return parent.error;
-  const data = await TournamentCategory.find({ companyId, tournament: tournamentId }).sort({ order: 1, createdAt: 1 });
+  const categories = await TournamentCategory.find({ companyId, tournament: tournamentId }).sort({ order: 1, createdAt: 1 });
+  // One query for all teams, counted per category. Withdrawn pairs are not registered.
+  const teams = await TournamentTeam.find({ companyId, tournament: tournamentId });
+  const registered = new Map();
+  for (const team of teams) {
+    if (team.status && team.status !== 'registered') continue;
+    const key = String(team.category);
+    registered.set(key, (registered.get(key) || 0) + 1);
+  }
+  const data = categories.map((category) => ({
+    ...plain(category),
+    registeredCount: registered.get(String(category._id)) || 0,
+  }));
   return ok(200, data);
 }
 

@@ -430,7 +430,15 @@ test('category order is accepted, persisted and drives listing order', async () 
   assert.equal(third.statusCode, 201);
   assert.equal(third.payload.data.order, 2);
 
+  state.teams.push(
+    { _id: 'team-r1', companyId: COMPANY_A, tournament: TOURNAMENT_A, category: second.payload.data._id, status: 'registered' },
+    { _id: 'team-r2', companyId: COMPANY_A, tournament: TOURNAMENT_A, category: second.payload.data._id },
+    { _id: 'team-w1', companyId: COMPANY_A, tournament: TOURNAMENT_A, category: second.payload.data._id, status: 'withdrawn' },
+  );
   const listed = await call(controller.listCategories, adminReq(COMPANY_A, { params }));
+  const countOf = (name) => listed.payload.data.find((category) => category.name === name).registeredCount;
+  assert.equal(countOf('2da'), 2);
+  assert.equal(countOf('3ra'), 0);
   assert.equal(listed.statusCode, 200);
   assert.deepEqual(
     listed.payload.data.map((category) => [category.name, category.order]),
