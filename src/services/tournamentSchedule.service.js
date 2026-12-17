@@ -40,7 +40,7 @@ const {
   serpentineGroups,
   zonesFromGroups,
 } = require('./tournamentScheduling');
-const { categoryPoints, aggregateRanking, pairKey, proposeSeeds } = require('./tournamentCircuit');
+const { categoryPoints, aggregateRanking, pairKey, proposeSeeds, playerKey } = require('./tournamentCircuit');
 const { resolveSets } = require('./tournamentSets');
 const Court = require('../models/court.model');
 
@@ -631,11 +631,20 @@ async function proposeForTournament({ companyId, tournamentId }) {
   if (tournament.status !== 'in_progress') return fail(409, 'El torneo debe estar en curso para proponer horarios.');
   if (!(tournament.courts || []).length) return fail(400, 'Asigná canchas al torneo antes de proponer horarios.');
 
-  const [zoneMatches, playoffMatches, occupancy] = await Promise.all([
+  const [zoneMatches, playoffMatches, occupancy, tournamentTeams] = await Promise.all([
     TournamentZoneMatch.find({ companyId, tournament: tournamentId, scheduleStatus: { $ne: 'confirmed' }, status: 'pending' }).sort({ zone: 1, _id: 1 }).lean(),
     TournamentMatch.find({ companyId, tournament: tournamentId, status: 'ready', scheduleStatus: { $ne: 'confirmed' } }).sort({ round: 1, position: 1 }).lean(),
     courtOccupancy(companyId, tournament),
+    // Every category of the tournament: a person in two categories shares one busy time.
+    TournamentTeam.find({ companyId, tournament: tournamentId, status: 'registered' }).lean(),
   ]);
+  const playersOf = Object.fromEntries(tournamentTeams.map((team) => [
+    String(team._id),
+    [
+      playerKey(team.player1UserId, team.player1Name, team.player1Phone),
+      playerKey(team.player2UserId, team.player2Name, team.player2Phone),
+    ],
+  ]));
 
   const entries = [
     ...zoneMatches.map((match) => ({ kind: 'zone', doc: match })),
@@ -655,6 +664,7 @@ async function proposeForTournament({ companyId, tournamentId }) {
     durationMinutes: tournament.matchDurationMinutes,
     stepMinutes: STEP_MINUTES,
     teamBusy: pairBusyFrom(occupancy.confirmed),
+    playersOf,
   });
 
   const pending = [];

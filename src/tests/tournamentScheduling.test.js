@@ -349,3 +349,40 @@ test('zone standings break a games-difference tie by games won', () => {
   assert.equal(standings[0].gamesWon, 11);
   assert.equal(standings[2].gamesWon, 10);
 });
+
+test('a person registered as a pair in two categories is never proposed two matches at the same time', () => {
+  // Team t1 (category 1) and team t3 (category 2) share player "ana".
+  const window = [{ date: '2026-12-02', start: '16:00', end: '19:00' }];
+  const results = proposeSchedule({
+    matches: [
+      { id: 'cat1', teamA: 't1', teamB: 't2' },
+      { id: 'cat2', teamA: 't3', teamB: 't4' },
+    ],
+    availability: { t1: window, t2: window, t3: window, t4: window },
+    courts: [{ id: 'C1', busy: [] }, { id: 'C2', busy: [] }],
+    durationMinutes: 90,
+    stepMinutes: 30,
+    playersOf: { t1: ['ana', 'bea'], t2: ['cy', 'dan'], t3: ['ana', 'eva'], t4: ['fer', 'gus'] },
+  });
+  const [first, second] = results;
+  assert.equal(first.status, 'proposed');
+  assert.equal(second.status, 'proposed');
+  assert.notEqual(first.start, second.start);
+});
+
+test('without shared players the two categories can use the same time on two courts', () => {
+  const window = [{ date: '2026-12-02', start: '16:00', end: '18:00' }];
+  const results = proposeSchedule({
+    matches: [
+      { id: 'cat1', teamA: 't1', teamB: 't2' },
+      { id: 'cat2', teamA: 't3', teamB: 't4' },
+    ],
+    availability: { t1: window, t2: window, t3: window, t4: window },
+    courts: [{ id: 'C1', busy: [] }, { id: 'C2', busy: [] }],
+    durationMinutes: 90,
+    stepMinutes: 30,
+    playersOf: { t1: ['a', 'b'], t2: ['c', 'd'], t3: ['e', 'f'], t4: ['g', 'h'] },
+  });
+  assert.equal(results[0].start, results[1].start);
+  assert.notEqual(results[0].court, results[1].court);
+});

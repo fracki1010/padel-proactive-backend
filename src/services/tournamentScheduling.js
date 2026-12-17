@@ -427,24 +427,30 @@ const pairOwnsPhone = (clientPhone, playerPhones) =>
 // T6 — proposal. Matches are placed in order, each at the earliest common time
 // on the first court that is free. A pair never gets two overlapping matches.
 // A match with no fitting time or court is returned as pending, never guessed.
-const proposeSchedule = ({ matches, availability, courts, durationMinutes, stepMinutes = 30, teamBusy = {} }) => {
+// playersOf (optional): teamId -> player keys. Busy time is kept per player, so a person
+// registered in two categories of the same tournament is never proposed two matches at once.
+const proposeSchedule = ({ matches, availability, courts, durationMinutes, stepMinutes = 30, teamBusy = {}, playersOf = {} }) => {
   const courtBusy = new Map(
     courts.map((court) => [
       court.id,
       court.busy.map((slot) => ({ start: absolute(slot.date, slot.start), end: absolute(slot.date, slot.end) })),
     ]),
   );
-  // Times a pair already has (confirmed matches) count as busy before any proposal.
-  const pairBusy = new Map(
-    Object.entries(teamBusy).map(([teamId, slots]) => [
-      teamId,
-      slots.map((slot) => ({ start: absolute(slot.date, slot.start), end: absolute(slot.date, slot.end) })),
-    ]),
-  );
-  const busyOf = (teamId) => {
-    if (!pairBusy.has(teamId)) pairBusy.set(teamId, []);
-    return pairBusy.get(teamId);
+  const keysOf = (teamId) => playersOf[teamId] || [teamId];
+  // Busy time per player key. A pair's busy time is the union of its players' lists.
+  const playerBusy = new Map();
+  const listOf = (key) => {
+    if (!playerBusy.has(key)) playerBusy.set(key, []);
+    return playerBusy.get(key);
   };
+  // Times a pair already has (confirmed matches) count as busy before any proposal.
+  for (const [teamId, slots] of Object.entries(teamBusy)) {
+    for (const key of keysOf(teamId)) {
+      for (const slot of slots) listOf(key).push({ start: absolute(slot.date, slot.start), end: absolute(slot.date, slot.end) });
+    }
+  }
+  const busyOf = (teamId) => keysOf(teamId).flatMap((key) => listOf(key));
+  const occupy = (teamId, span) => keysOf(teamId).forEach((key) => listOf(key).push(span));
 
   return matches.map((match) => {
     const shared = intersectRanges(availability[match.teamA] || [], availability[match.teamB] || []);
@@ -472,8 +478,8 @@ const proposeSchedule = ({ matches, availability, courts, durationMinutes, stepM
       if (!court) continue;
 
       courtBusy.get(court.id).push(span);
-      busyOf(match.teamA).push(span);
-      busyOf(match.teamB).push(span);
+      occupy(match.teamA, span);
+      occupy(match.teamB, span);
       return { id: match.id, status: 'proposed', date: candidate.date, start: candidate.start, end: candidate.end, court: court.id };
     }
 
