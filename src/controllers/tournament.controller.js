@@ -197,6 +197,7 @@ const recordResult = withCompany((req, companyId) =>
     matchId: req.params.matchId,
     scoreA: req.body?.scoreA,
     scoreB: req.body?.scoreB,
+    sets: req.body?.sets,
   }),
 );
 
@@ -219,6 +220,7 @@ const editResult = withCompany((req, companyId) =>
     matchId: req.params.matchId,
     scoreA: req.body?.scoreA,
     scoreB: req.body?.scoreB,
+    sets: req.body?.sets,
   }),
 );
 

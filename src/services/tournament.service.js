@@ -19,6 +19,7 @@ const User = require('../models/user.model');
 const { applyPlayers } = require('./tournamentPlayers');
 const { computeCategoryRanking } = require('./tournamentRanking');
 const { categoryLevel, blockingLevel } = require('./tournamentCategoryLevel');
+const { resolveSets } = require('./tournamentSets');
 const { normalizePhone } = require('../utils/identityNormalization');
 
 // Club-scoped client lookups for the player rules (spec R1–R2). Tenant-scoped
@@ -921,7 +922,15 @@ async function getCategoryRanking({ companyId, tournamentId, categoryId }) {
 
 const RESULT_LOCKED = 'El torneo está finalizado o cancelado; no admite cambios de resultados.';
 
-async function recordResult({ companyId, tournamentId, categoryId, matchId, scoreA, scoreB }) {
+// Set-by-set input for a bracket match. scoreA/scoreB stay the set counts either way.
+const scoreBracketInput = ({ scoreA, scoreB, sets }) => {
+  if (sets === undefined) return { scoreA, scoreB, sets: [] };
+  const resolved = resolveSets(sets);
+  if (!resolved.ok) return { error: resolved.error };
+  return { scoreA: resolved.setsA, scoreB: resolved.setsB, sets: resolved.sets };
+};
+
+async function recordResult({ companyId, tournamentId, categoryId, matchId, scoreA, scoreB, sets }) {
   const parent = await ensureCategory(companyId, tournamentId, categoryId);
   if (parent.error) return parent.error;
   if (parent.tournament.status === 'finished' || parent.tournament.status === 'cancelled') {
@@ -932,6 +941,9 @@ async function recordResult({ companyId, tournamentId, categoryId, matchId, scor
   const found = await ensureMatch(companyId, tournamentId, categoryId, matchId);
   if (found.error) return found.error;
   const { match } = found;
+  const scored = scoreBracketInput({ scoreA, scoreB, sets });
+  if (scored.error) return fail(400, scored.error);
+  ({ scoreA, scoreB } = scored);
   const resolved = resolveResult({ scoreA, scoreB });
   if (resolved.errors.length) return fail(400, resolved.errors[0]);
   if (match.status !== 'ready') return fail(409, 'El partido no está listo para registrar un resultado.');
@@ -974,7 +986,7 @@ async function recordResult({ companyId, tournamentId, categoryId, matchId, scor
   try {
     updated = await TournamentMatch.findOneAndUpdate(
       { _id: matchId, companyId },
-      { winner: winnerId, scoreA, scoreB, status: 'played' },
+      { winner: winnerId, scoreA, scoreB, sets: scored.sets, status: 'played' },
       { new: true, runValidators: true },
     );
   } catch (error) {
@@ -997,7 +1009,7 @@ async function recordResult({ companyId, tournamentId, categoryId, matchId, scor
 // Editing an already-played result is allowed only while nothing downstream has
 // been played: the previously advanced winner is replaced consistently and the
 // returned shape mirrors recordResult ({ match, champion }).
-async function editResult({ companyId, tournamentId, categoryId, matchId, scoreA, scoreB }) {
+async function editResult({ companyId, tournamentId, categoryId, matchId, scoreA, scoreB, sets }) {
   const parent = await ensureTournament(companyId, tournamentId);
   if (parent.error) return parent.error;
   if (!isObjectId(String(matchId))) return invalidId();
@@ -1021,6 +1033,9 @@ async function editResult({ companyId, tournamentId, categoryId, matchId, scoreA
   }
   if (category.bracketStale === true) return fail(409, STALE_BRACKET);
 
+  const scored = scoreBracketInput({ scoreA, scoreB, sets });
+  if (scored.error) return fail(400, scored.error);
+  ({ scoreA, scoreB } = scored);
   const resolved = resolveResult({ scoreA, scoreB });
   if (resolved.errors.length) return fail(400, resolved.errors[0]);
   if (match.status !== 'played') {
@@ -1039,7 +1054,7 @@ async function editResult({ companyId, tournamentId, categoryId, matchId, scoreA
   const winnerId = resolved.winner === 'A' ? match.teamA : match.teamB;
   const updated = await TournamentMatch.findOneAndUpdate(
     { _id: matchId, companyId },
-    { winner: winnerId, scoreA, scoreB },
+    { winner: winnerId, scoreA, scoreB, sets: scored.sets },
     { new: true, runValidators: true },
   );
   if (!updated) return fail(500, 'No se pudo registrar el resultado.');

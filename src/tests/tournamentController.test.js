@@ -1614,3 +1614,32 @@ test('deleting a category cascades its zone matches and the availability of its 
   assert.equal(state.zoneMatches.length, 0);
   assert.equal(state.availability.length, 1, 'availability of other teams stays');
 });
+
+test('a bracket result sent set by set stores the detail and the set count', async () => {
+  const firstMatch = await setupFourTeamBracket();
+  const res = await call(
+    controller.recordResult,
+    adminReq(COMPANY_A, {
+      params: { id: TOURNAMENT_A, categoryId: CATEGORY_A, matchId: firstMatch._id },
+      body: { sets: [{ a: 6, b: 3 }, { a: 4, b: 6 }, { a: 6, b: 10 }] },
+    }),
+  );
+  assert.equal(res.statusCode, 200);
+  const stored = state.matches.find((match) => match._id === firstMatch._id);
+  assert.equal(stored.scoreA, 1);
+  assert.equal(stored.scoreB, 2);
+  assert.equal(stored.sets.length, 3);
+  assert.equal(stored.sets[2].superTiebreak, true);
+});
+
+test('a bracket result with an invalid set is rejected', async () => {
+  const firstMatch = await setupFourTeamBracket();
+  const res = await call(
+    controller.recordResult,
+    adminReq(COMPANY_A, {
+      params: { id: TOURNAMENT_A, categoryId: CATEGORY_A, matchId: firstMatch._id },
+      body: { sets: [{ a: 6, b: 5 }, { a: 6, b: 1 }] },
+    }),
+  );
+  assert.equal(res.statusCode, 400);
+});

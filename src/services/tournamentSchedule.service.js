@@ -32,6 +32,7 @@ const {
   clubDayWindow,
   freeFromBlocks,
 } = require('./tournamentScheduling');
+const { resolveSets } = require('./tournamentSets');
 const Court = require('../models/court.model');
 
 const OBJECT_ID = /^[0-9a-fA-F]{24}$/;
@@ -282,6 +283,25 @@ async function createRoundTwoIfReady({ companyId, tournamentId, categoryId, zone
   );
 }
 
+// Set-by-set input when `sets` is sent; otherwise the totals form (setsA/setsB and
+// optional games), kept for matches recorded before set detail existed.
+const scoreZoneInput = (input) => {
+  if (input.sets !== undefined) {
+    const resolved = resolveSets(input.sets);
+    if (!resolved.ok) return resolved;
+    return { ok: true, setsA: resolved.setsA, setsB: resolved.setsB, gamesA: resolved.gamesA, gamesB: resolved.gamesB, sets: resolved.sets };
+  }
+  const { setsA, setsB, gamesA = null, gamesB = null } = input;
+  const isCount = (value) => Number.isInteger(value) && value >= 0 && value <= 9;
+  if (!isCount(setsA) || !isCount(setsB)) return { ok: false, error: 'Los sets deben ser enteros entre 0 y 9.' };
+  if (setsA === setsB) return { ok: false, error: 'Un partido de padel no puede terminar empatado.' };
+  if ((gamesA === null) !== (gamesB === null)) return { ok: false, error: 'Cargá los juegos de las dos parejas o de ninguna.' };
+  if (gamesA !== null && (!Number.isInteger(gamesA) || !Number.isInteger(gamesB) || gamesA < 0 || gamesB < 0)) {
+    return { ok: false, error: 'Los juegos deben ser enteros positivos.' };
+  }
+  return { ok: true, setsA, setsB, gamesA, gamesB, sets: [] };
+};
+
 // Zone result: sets decide the winner, games are optional (game-difference tie-break).
 async function recordZoneResult({ companyId, tournamentId, categoryId, matchId, input = {} }) {
   const tournament = await loadTournament(companyId, tournamentId);
@@ -292,14 +312,9 @@ async function recordZoneResult({ companyId, tournamentId, categoryId, matchId, 
   const playoffExists = await TournamentMatch.exists({ companyId, category: categoryId });
   if (playoffExists) return fail(409, 'La llave ya está armada; los resultados de zona quedaron cerrados.');
 
-  const { setsA, setsB, gamesA = null, gamesB = null } = input;
-  const isCount = (value) => Number.isInteger(value) && value >= 0 && value <= 9;
-  if (!isCount(setsA) || !isCount(setsB)) return fail(400, 'Los sets deben ser enteros entre 0 y 9.');
-  if (setsA === setsB) return fail(400, 'Un partido de padel no puede terminar empatado.');
-  if ((gamesA === null) !== (gamesB === null)) return fail(400, 'Cargá los juegos de las dos parejas o de ninguna.');
-  if (gamesA !== null && (!Number.isInteger(gamesA) || !Number.isInteger(gamesB) || gamesA < 0 || gamesB < 0)) {
-    return fail(400, 'Los juegos deben ser enteros positivos.');
-  }
+  const scored = scoreZoneInput(input);
+  if (!scored.ok) return fail(400, scored.error);
+  const { setsA, setsB, gamesA, gamesB, sets } = scored;
 
   const updated = await TournamentZoneMatch.findOneAndUpdate(
     { _id: match._id, companyId },
@@ -308,6 +323,7 @@ async function recordZoneResult({ companyId, tournamentId, categoryId, matchId, 
       setsB,
       gamesA,
       gamesB,
+      sets,
       status: 'played',
       winner: setsA > setsB ? match.teamA : match.teamB,
     },

@@ -26,6 +26,8 @@ const tournamentMatchSchema = new mongoose.Schema(
     winner: { type: mongoose.Schema.Types.ObjectId, ref: "TournamentTeam", default: null },
     scoreA: { type: Number, default: null },
     scoreB: { type: Number, default: null },
+    // Set-by-set detail; empty for matches recorded with set counts only.
+    sets: { type: [{ _id: false, a: Number, b: Number, superTiebreak: Boolean }], default: [] },
     status: { type: String, enum: ["pending", "ready", "played", "bye"], default: "pending" },
     court: { type: mongoose.Schema.Types.ObjectId, ref: "Court", default: null },
     date: {
