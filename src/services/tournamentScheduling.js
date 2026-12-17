@@ -284,10 +284,10 @@ const playoffCrossingsEight = (qualifiers) => {
     return fail('El octavos de ocho zonas necesita 16 clasificados: ocho zonas (A a H) con dos clasificados cada una.');
   }
   const zones = EIGHT_ZONES.map((zone) => byZone.get(zone));
+  // Neighbouring zones meet first vs first (A-B, C-D, E-F, G-H), then second vs second in the same pairs.
   const pairs = [];
-  for (let i = 0; i < 4; i += 1) {
-    pairs.push([zones[i].first, zones[i + 4].second], [zones[i + 4].first, zones[i].second]);
-  }
+  for (let i = 0; i < 8; i += 2) pairs.push([zones[i].first, zones[i + 1].first]);
+  for (let i = 0; i < 8; i += 2) pairs.push([zones[i].second, zones[i + 1].second]);
   return { ok: true, pairs };
 };
 

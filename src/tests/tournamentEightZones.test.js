@@ -20,6 +20,14 @@ test('a first place never meets a second place from its own zone', () => {
   }
 });
 
+test('neighbouring zones meet first vs first, then second vs second', () => {
+  const result = playoffCrossingsEight(zones());
+  assert.deepEqual(result.pairs, [
+    ['A1', 'B1'], ['C1', 'D1'], ['E1', 'F1'], ['G1', 'H1'],
+    ['A2', 'B2'], ['C2', 'D2'], ['E2', 'F2'], ['G2', 'H2'],
+  ]);
+});
+
 test('eight zones with a missing zone are refused', () => {
   const result = playoffCrossingsEight(zones().slice(0, 7));
   assert.equal(result.ok, false);

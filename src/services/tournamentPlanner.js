@@ -105,11 +105,37 @@ const buildOption = ({ teams, zoneCount, format, slots }) => {
   return null;
 };
 
+// Plain-language description of what the app will build for this option.
+const explain = (option) => {
+  if (option.format === 'direct') {
+    return [
+      `Eliminación directa de ${option.teams} parejas, sin fase de zonas.`,
+      'Cada partido perdido elimina a la pareja. Las semillas definen el cuadro.',
+    ];
+  }
+  const sentences = [];
+  if (option.format === 'round_robin') {
+    sentences.push(
+      `${option.zoneCount} zonas (${option.zoneSizes.join('-')} parejas). Cada pareja juega contra todas las de su zona.`,
+      'Pasan los dos primeros de cada zona. Zonas vecinas se cruzan 1° contra 1° y luego 2° contra 2°.',
+    );
+  } else {
+    sentences.push(
+      '4 zonas de 4. Cada pareja juega dos partidos de ronda 1 y dos de cruce.',
+      'Pasan dos por zona a octavos.',
+    );
+  }
+  sentences.push(`Cada zona tiene ${option.matchesPerPairMin === option.matchesPerPairMax ? option.matchesPerPairMin : `${option.matchesPerPairMin} a ${option.matchesPerPairMax}`} partidos por pareja.`);
+  sentences.push(`Total: ${option.totalMatches} partidos.`);
+  return sentences;
+};
+
 const finish = (option) => {
   const minDays = option.phases.reduce((sum, phase) => sum + phase.minDays, 0);
   const maxDays = option.phases.reduce((sum, phase) => sum + phase.maxDays, 0);
   const totalMatches = option.phases.reduce((sum, phase) => sum + phase.matches, 0);
-  return { ...option, minDays, maxDays, totalMatches };
+  const done = { ...option, minDays, maxDays, totalMatches };
+  return { ...done, explanation: explain(done) };
 };
 
 // Strength spread of the zones when teams are dealt in serpentine order by strength.

@@ -68,3 +68,11 @@ test('the zone spread decides between otherwise equal options', () => {
   const plan = planFormats({ teams: 16, days: 5, strengths, ...base });
   assert.equal(plan.recommended.id, 'round_robin-4');
 });
+
+test('each option explains what will be built in plain sentences', () => {
+  const plan = planFormats({ teams: 16, days: 5, ...base });
+  const option = byId(plan, 'round_robin-8');
+  assert.ok(option.explanation.some((line) => line.startsWith('8 zonas (2-2-2-2-2-2-2-2 parejas)')));
+  assert.ok(option.explanation.some((line) => line.includes('1° contra 1°')));
+  assert.ok(option.explanation.some((line) => line.includes('Total: 23 partidos')));
+});
