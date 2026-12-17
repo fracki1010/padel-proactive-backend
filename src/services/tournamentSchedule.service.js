@@ -687,7 +687,29 @@ async function proposeForTournament({ companyId, tournamentId }) {
     }
   }
   const proposed = results.filter((result) => result.status === 'proposed').length;
-  return ok(200, { proposed, pending, unverified: unverifiedProposed });
+  // Every category of the tournament in one list, so the admin sees the whole day at once.
+  const categories = await TournamentCategory.find({ companyId, tournament: tournamentId }).select('name').lean();
+  const categoryName = new Map(categories.map((category) => [String(category._id), category.name]));
+  const teamName = new Map(tournamentTeams.map((team) => [String(team._id), team.name]));
+  const courtNames = new Map((await Court.find({ companyId, _id: { $in: tournament.courts || [] } }).select('name').lean()).map((court) => [String(court._id), court.name]));
+  const schedule = entries.map(({ kind, doc }, index) => {
+    const result = results[index];
+    return {
+      kind,
+      matchId: String(doc._id),
+      category: categoryName.get(String(doc.category)) || '',
+      teamA: teamName.get(String(doc.teamA)) || '',
+      teamB: teamName.get(String(doc.teamB)) || '',
+      status: result.status,
+      date: result.date || null,
+      start: result.start || null,
+      end: result.end || null,
+      court: result.court || null,
+      courtName: courtNames.get(String(result.court)) || '',
+      reason: result.reason || null,
+    };
+  });
+  return ok(200, { proposed, pending, unverified: unverifiedProposed, schedule });
 }
 
 const findScheduled = async (companyId, tournamentId, kind, matchId) => {
