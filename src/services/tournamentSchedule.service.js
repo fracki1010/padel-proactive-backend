@@ -22,6 +22,7 @@ const {
   buildRoundsZoneFixtures,
   crossingsFromRoundOne,
   playoffCrossingsSixteen,
+  playoffCrossingsEight,
   computeZoneStandings,
   playoffCrossings,
   intersectRanges,
@@ -440,11 +441,13 @@ async function generatePlayoff({ companyId, tournamentId, categoryId }) {
   const tied = zones.find((zone) => zone.standings.slice(0, rounds ? 4 : 2).some((row) => row.needsDraw));
   if (tied) return fail(409, `Hay un empate sin resolver en la zona ${tied.name}; no se puede armar la llave.`);
 
+  const twoPerZone = zones.map((zone) => ({ zone: zone.name, first: zone.standings[0].teamId, second: zone.standings[1].teamId }));
+  const eightZones = !rounds && zones.length === 8;
   const crossings = rounds
     ? playoffCrossingsSixteen(zones.map((zone) => ({ zone: zone.name, placements: zone.standings.map((row) => row.teamId) })))
-    : playoffCrossings(zones.map((zone) => ({ zone: zone.name, first: zone.standings[0].teamId, second: zone.standings[1].teamId })));
+    : eightZones ? playoffCrossingsEight(twoPerZone) : playoffCrossings(twoPerZone);
   if (!crossings.ok) return fail(400, crossings.error);
-  const bracketSize = rounds ? 16 : 8;
+  const bracketSize = rounds || eightZones ? 16 : 8;
 
   const existing = await TournamentMatch.exists({ companyId, category: categoryId });
   if (existing) return fail(409, 'Esta categoría ya tiene llave.');

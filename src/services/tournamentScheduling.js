@@ -8,6 +8,7 @@
 // overlap, so a 16:00-17:30 match frees the court for a 17:30 match.
 
 const PLAYOFF_ZONES = ['A', 'B', 'C', 'D'];
+const EIGHT_ZONES = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
 
 const fail = (error) => ({ ok: false, error });
 const pad = (value) => String(value).padStart(2, '0');
@@ -193,6 +194,22 @@ const playoffCrossings = (qualifiers) => {
       [d.first, b.second],
     ],
   };
+};
+
+// Eight zones of two: zone i meets zone i+4. First of one zone plays second of the other,
+// in both directions, so the sixteen qualifiers are paired exactly once each.
+const playoffCrossingsEight = (qualifiers) => {
+  const byZone = new Map(qualifiers.map((entry) => [entry.zone, entry]));
+  const complete = qualifiers.length === 8 && EIGHT_ZONES.every((zone) => byZone.has(zone));
+  if (!complete) {
+    return fail('El octavos de ocho zonas necesita 16 clasificados: ocho zonas (A a H) con dos clasificados cada una.');
+  }
+  const zones = EIGHT_ZONES.map((zone) => byZone.get(zone));
+  const pairs = [];
+  for (let i = 0; i < 4; i += 1) {
+    pairs.push([zones[i].first, zones[i + 4].second], [zones[i + 4].first, zones[i].second]);
+  }
+  return { ok: true, pairs };
 };
 
 // T3 (octavos) — sixteen pairs from four zones of four. First and second follow the
@@ -422,6 +439,7 @@ module.exports = {
   computeZoneStandings,
   playoffCrossings,
   playoffCrossingsSixteen,
+  playoffCrossingsEight,
   mergeRanges,
   intersectRanges,
   proposeSchedule,
