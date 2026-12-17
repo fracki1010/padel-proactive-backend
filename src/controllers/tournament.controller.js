@@ -236,6 +236,26 @@ const scheduleMatch = withCompany((req, companyId) =>
 
 // ── Zones, playoff and schedule ─────────────────────────────────────────────
 
+const moveZoneTeam = withCompany((req, companyId) =>
+  schedule.moveTeamToZone({
+    companyId,
+    tournamentId: req.params.id,
+    categoryId: req.params.categoryId,
+    teamId: req.body?.teamId,
+    toZone: req.body?.toZone,
+  }),
+);
+
+const swapBracketSlots = withCompany((req, companyId) =>
+  schedule.swapBracketSlots({
+    companyId,
+    tournamentId: req.params.id,
+    categoryId: req.params.categoryId,
+    first: req.body?.first,
+    second: req.body?.second,
+  }),
+);
+
 const generateZones = withCompany((req, companyId) =>
   schedule.generateZones({
     companyId,
@@ -312,6 +332,8 @@ const pickScheduledMatch = withCompany((req, companyId) =>
 
 module.exports = {
   generateZones,
+  moveZoneTeam,
+  swapBracketSlots,
   getZones,
   recordZoneResult,
   setZoneDraw,

@@ -74,6 +74,31 @@ const buildZoneFixtures = (teamIds, zoneCount, zoneSizes) => {
   return { ok: true, zones };
 };
 
+// Every pair of teams plays once, in list order.
+const roundRobinPairs = (ids) => {
+  const pairs = [];
+  for (let i = 0; i < ids.length; i += 1) {
+    for (let j = i + 1; j < ids.length; j += 1) pairs.push([ids[i], ids[j]]);
+  }
+  return pairs;
+};
+
+// Admin move: takes one team out of its zone and into another. `zones` maps zone
+// name to its ordered team ids; the result is a new map. Zones keep at least two teams.
+const moveTeamBetweenZones = (zones, teamId, toZone) => {
+  let fromZone = null;
+  for (const [name, ids] of zones) if (ids.includes(teamId)) fromZone = name;
+  if (fromZone === null) return fail('La pareja no está en ninguna zona.');
+  if (!zones.has(toZone)) return fail('La zona de destino no existe.');
+  if (fromZone === toZone) return fail('La pareja ya está en esa zona.');
+
+  const next = new Map([...zones].map(([name, ids]) => [name, [...ids]]));
+  next.set(fromZone, next.get(fromZone).filter((id) => id !== teamId));
+  next.get(toZone).push(teamId);
+  if (next.get(fromZone).length < 2) return fail('La zona de origen quedaría con menos de dos parejas.');
+  return { ok: true, zones: next, fromZone, toZone };
+};
+
 // T1 (rounds format) — zones of four. Round one is A (first against second) and
 // B (third against fourth). The crossing matches X and Y need the round-one
 // results, so they are built by crossingsFromRoundOne once both are decided.
@@ -457,6 +482,8 @@ const blocksFromAvailable = (dates, availableByDate) => {
 module.exports = {
   blocksFromAvailable,
   numberMatches,
+  roundRobinPairs,
+  moveTeamBetweenZones,
   buildZoneFixtures,
   buildRoundsZoneFixtures,
   crossingsFromRoundOne,

@@ -39,6 +39,8 @@ router.put("/:id/categories/:categoryId/matches/:matchId/schedule", controller.s
 
 // Zone phase, playoff from zone results, and automatic schedule proposal.
 router.post("/:id/categories/:categoryId/zones", controller.generateZones);
+router.post("/:id/categories/:categoryId/zones/move", controller.moveZoneTeam);
+router.post("/:id/categories/:categoryId/bracket/swap", controller.swapBracketSlots);
 router.get("/:id/categories/:categoryId/zones", controller.getZones);
 router.post("/:id/categories/:categoryId/zone-matches/:matchId/result", controller.recordZoneResult);
 router.post("/:id/categories/:categoryId/zones/:zone/draw", controller.setZoneDraw);

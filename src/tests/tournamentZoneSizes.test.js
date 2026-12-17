@@ -32,3 +32,24 @@ test('a zone smaller than two teams is refused', () => {
   const result = buildZoneFixtures(ids(4), 2, [1, 3]);
   assert.equal(result.ok, false);
 });
+
+const { moveTeamBetweenZones, roundRobinPairs } = require('../services/tournamentScheduling');
+
+test('round robin pairs every team with every other team once', () => {
+  assert.equal(roundRobinPairs(['a', 'b', 'c', 'd']).length, 6);
+});
+
+test('moving a team updates both zones and keeps the original map untouched', () => {
+  const zones = new Map([['A', ['1', '2', '3']], ['B', ['4', '5']]]);
+  const plan = moveTeamBetweenZones(zones, '3', 'B');
+  assert.equal(plan.ok, true);
+  assert.deepEqual(plan.zones.get('A'), ['1', '2']);
+  assert.deepEqual(plan.zones.get('B'), ['4', '5', '3']);
+  assert.deepEqual(zones.get('A'), ['1', '2', '3']);
+});
+
+test('moving a team into its own zone or to an unknown zone is refused', () => {
+  const zones = new Map([['A', ['1', '2', '3']], ['B', ['4', '5']]]);
+  assert.equal(moveTeamBetweenZones(zones, '1', 'A').ok, false);
+  assert.equal(moveTeamBetweenZones(zones, '1', 'Z').ok, false);
+});

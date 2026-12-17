@@ -33,6 +33,8 @@ const {
   clubDayWindow,
   freeFromBlocks,
   numberMatches,
+  roundRobinPairs,
+  moveTeamBetweenZones,
 } = require('./tournamentScheduling');
 const { resolveSets } = require('./tournamentSets');
 const Court = require('../models/court.model');
@@ -736,7 +738,101 @@ async function pickMatchTime({ companyId, tournamentId, kind, matchId, input = {
   });
 }
 
+// Admin move of one pair to another zone. Both zones are rebuilt as round robin, so the
+// move is refused once either zone has a played or scheduled match, or a bracket exists.
+async function moveTeamToZone({ companyId, tournamentId, categoryId, teamId, toZone }) {
+  const tournament = await loadTournament(companyId, tournamentId);
+  if (!tournament) return fail(404, 'Torneo no encontrado.');
+  const category = await loadCategory(companyId, tournamentId, categoryId);
+  if (!category) return fail(404, 'Categoría no encontrada.');
+  if (tournament.zoneFormat === 'rounds') return fail(409, 'Solo se pueden mover parejas en formato round-robin.');
+  if ((await TournamentMatch.countDocuments({ companyId, category: categoryId })) > 0) {
+    return fail(409, 'La categoría ya tiene llave; no se pueden mover parejas entre zonas.');
+  }
+
+  const matches = (await TournamentZoneMatch.find({ companyId, category: categoryId }).lean()).sort(
+    (x, y) => String(x.zone).localeCompare(String(y.zone)) || String(x._id).localeCompare(String(y._id)),
+  );
+  const zones = new Map();
+  for (const match of matches) {
+    if (!zones.has(match.zone)) zones.set(match.zone, []);
+    for (const id of [String(match.teamA), String(match.teamB)]) {
+      if (!zones.get(match.zone).includes(id)) zones.get(match.zone).push(id);
+    }
+  }
+  const plan = moveTeamBetweenZones(zones, String(teamId), String(toZone));
+  if (!plan.ok) return fail(400, plan.error);
+
+  const affected = [plan.fromZone, plan.toZone];
+  const involved = matches.filter((match) => affected.includes(match.zone));
+  if (involved.some((match) => match.status === 'played' || match.scheduleStatus !== 'unscheduled')) {
+    return fail(409, 'Las zonas de origen y destino tienen partidos jugados o programados; no se puede mover la pareja.');
+  }
+
+  // Keep the planilla numbers the two zones held; extra matches continue after the highest.
+  const pool = involved.map((match) => match.number || 0).sort((a, b) => a - b);
+  let next = Math.max(0, ...matches.map((match) => match.number || 0));
+  await TournamentZoneMatch.deleteMany({ companyId, category: categoryId, zone: { $in: affected } });
+  const documents = [];
+  for (const zone of affected) {
+    for (const [teamA, teamB] of roundRobinPairs(plan.zones.get(zone))) {
+      documents.push({ companyId, tournament: tournamentId, category: categoryId, zone, round: 1, teamA, teamB });
+    }
+  }
+  documents.forEach((doc, index) => {
+    doc.number = index < pool.length ? pool[index] : (next += 1);
+  });
+  await TournamentZoneMatch.insertMany(documents);
+  return ok(200, { moved: String(teamId), from: plan.fromZone, to: plan.toZone });
+}
+
+// Admin swap of two first-round bracket slots (match + side A/B). Unplayed matches only.
+async function swapBracketSlots({ companyId, tournamentId, categoryId, first, second }) {
+  const tournament = await loadTournament(companyId, tournamentId);
+  if (!tournament) return fail(404, 'Torneo no encontrado.');
+  const category = await loadCategory(companyId, tournamentId, categoryId);
+  if (!category) return fail(404, 'Categoría no encontrada.');
+
+  const slots = [first, second];
+  if (slots.some((slot) => !slot || !slot.matchId || !['A', 'B'].includes(slot.slot))) {
+    return fail(400, 'Indicá partido y lado (A o B) de cada pareja.');
+  }
+  if (String(first.matchId) === String(second.matchId) && first.slot === second.slot) {
+    return fail(400, 'Elegí dos lugares distintos.');
+  }
+  const ids = [...new Set(slots.map((slot) => String(slot.matchId)))];
+  const docs = await TournamentMatch.find({ companyId, category: categoryId, _id: { $in: ids } }).lean();
+  if (docs.length !== ids.length) return fail(404, 'Partido no encontrado.');
+  if (docs.some((doc) => doc.round !== 1)) return fail(409, 'Solo se pueden cambiar las parejas de la primera ronda.');
+  if (docs.some((doc) => doc.status === 'played' || doc.status === 'bye')) {
+    return fail(409, 'Hay partidos jugados o con pase directo; no se pueden cambiar.');
+  }
+
+  const byId = new Map(docs.map((doc) => [String(doc._id), { ...doc }]));
+  const read = (slot) => (slot.slot === 'A' ? byId.get(String(slot.matchId)).teamA : byId.get(String(slot.matchId)).teamB);
+  const write = (slot, value) => {
+    const doc = byId.get(String(slot.matchId));
+    if (slot.slot === 'A') doc.teamA = value;
+    else doc.teamB = value;
+  };
+  const valueFirst = read(first);
+  const valueSecond = read(second);
+  write(first, valueSecond ?? null);
+  write(second, valueFirst ?? null);
+
+  for (const doc of byId.values()) {
+    const status = doc.teamA && doc.teamB ? 'ready' : 'pending';
+    await TournamentMatch.findOneAndUpdate(
+      { _id: doc._id, companyId },
+      { $set: { teamA: doc.teamA ?? null, teamB: doc.teamB ?? null, status } },
+    );
+  }
+  return ok(200, { swapped: true });
+}
+
 module.exports = {
+  moveTeamToZone,
+  swapBracketSlots,
   generateZones,
   getZones,
   recordZoneResult,

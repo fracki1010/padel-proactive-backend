@@ -1661,3 +1661,94 @@ test('the venue is saved on the tournament and too long a venue is refused', asy
   assert.equal(tooLong.statusCode, 400);
   assert.equal(state.tournaments[0].venue, 'Uco Padel Indoor');
 });
+
+// ── Admin moves: pairs between zones, slots in the bracket ─────────────────
+
+const seedTwoZones = () => {
+  resetState();
+  state.tournaments[0].status = 'in_progress';
+  const zoneA = [hexId(0x101), hexId(0x102), hexId(0x103)];
+  const zoneB = [hexId(0x104), hexId(0x105)];
+  const pairs = (zone, ids) => {
+    const out = [];
+    for (let i = 0; i < ids.length; i += 1) {
+      for (let j = i + 1; j < ids.length; j += 1) out.push([zone, ids[i], ids[j]]);
+    }
+    return out;
+  };
+  let n = 1;
+  for (const [zone, teamA, teamB] of [...pairs('A', zoneA), ...pairs('B', zoneB)]) {
+    state.zoneMatches.push({
+      _id: hexId(0x900 + n), companyId: COMPANY_A, tournament: TOURNAMENT_A, category: CATEGORY_A,
+      zone, round: 1, teamA, teamB, status: 'pending', scheduleStatus: 'unscheduled', number: n,
+    });
+    n += 1;
+  }
+  return { zoneA, zoneB };
+};
+
+test('admin moves a pair to another zone and both zones are rebuilt round robin', async () => {
+  const { zoneA } = seedTwoZones();
+  const res = await call(
+    controller.moveZoneTeam,
+    adminReq(COMPANY_A, { params: { id: TOURNAMENT_A, categoryId: CATEGORY_A }, body: { teamId: zoneA[2], toZone: 'B' } }),
+  );
+  assert.equal(res.statusCode, 200);
+  const inA = state.zoneMatches.filter((m) => m.zone === 'A');
+  const inB = state.zoneMatches.filter((m) => m.zone === 'B');
+  assert.equal(inA.length, 1); // two teams left in A
+  assert.equal(inB.length, 3); // three teams in B: round robin
+  assert.ok(inB.some((m) => m.teamA === zoneA[2] || m.teamB === zoneA[2]));
+});
+
+test('a move is refused when one of the zones already has a played match', async () => {
+  const { zoneA } = seedTwoZones();
+  state.zoneMatches[0].status = 'played';
+  const res = await call(
+    controller.moveZoneTeam,
+    adminReq(COMPANY_A, { params: { id: TOURNAMENT_A, categoryId: CATEGORY_A }, body: { teamId: zoneA[2], toZone: 'B' } }),
+  );
+  assert.equal(res.statusCode, 409);
+});
+
+test('a move that would leave a zone with one pair is refused', async () => {
+  const { zoneB } = seedTwoZones();
+  const res = await call(
+    controller.moveZoneTeam,
+    adminReq(COMPANY_A, { params: { id: TOURNAMENT_A, categoryId: CATEGORY_A }, body: { teamId: zoneB[0], toZone: 'A' } }),
+  );
+  assert.equal(res.statusCode, 400);
+  assert.equal(state.zoneMatches.filter((m) => m.zone === 'B').length, 1);
+});
+
+test('admin swaps two unplayed first-round slots in the bracket', async () => {
+  const firstMatch = await setupFourTeamBracket();
+  const round1 = state.matches.filter((m) => m.round === 1);
+  const other = round1.find((m) => String(m._id) !== String(firstMatch._id));
+  const before = { a: firstMatch.teamA, b: other.teamB };
+  const res = await call(
+    controller.swapBracketSlots,
+    adminReq(COMPANY_A, {
+      params: { id: TOURNAMENT_A, categoryId: CATEGORY_A },
+      body: { first: { matchId: firstMatch._id, slot: 'A' }, second: { matchId: other._id, slot: 'B' } },
+    }),
+  );
+  assert.equal(res.statusCode, 200);
+  assert.equal(firstMatch.teamA, before.b);
+  assert.equal(other.teamB, before.a);
+});
+
+test('a bracket swap is refused when one of the matches is played', async () => {
+  const firstMatch = await setupFourTeamBracket();
+  const round1 = state.matches.filter((m) => m.round === 1);
+  const other = round1.find((m) => String(m._id) !== String(firstMatch._id));
+  firstMatch.status = 'played';
+  const res = await call(
+    controller.swapBracketSlots,
+    adminReq(COMPANY_A, {
+      params: { id: TOURNAMENT_A, categoryId: CATEGORY_A },
+      body: { first: { matchId: firstMatch._id, slot: 'A' }, second: { matchId: other._id, slot: 'B' } },
+    }),
+  );
+  assert.equal(res.statusCode, 409);
+});
