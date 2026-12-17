@@ -1643,3 +1643,21 @@ test('a bracket result with an invalid set is rejected', async () => {
   );
   assert.equal(res.statusCode, 400);
 });
+
+test('the venue is saved on the tournament and too long a venue is refused', async () => {
+  resetState();
+  const params = { id: TOURNAMENT_A };
+  const saved = await call(
+    controller.updateTournament,
+    adminReq(COMPANY_A, { params, body: { venue: '  Uco Padel Indoor  ' } }),
+  );
+  assert.equal(saved.statusCode, 200);
+  assert.equal(state.tournaments[0].venue, 'Uco Padel Indoor');
+
+  const tooLong = await call(
+    controller.updateTournament,
+    adminReq(COMPANY_A, { params, body: { venue: 'x'.repeat(121) } }),
+  );
+  assert.equal(tooLong.statusCode, 400);
+  assert.equal(state.tournaments[0].venue, 'Uco Padel Indoor');
+});

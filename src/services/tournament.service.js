@@ -132,6 +132,14 @@ const validateTournamentInput = (body = {}, { partial = false } = {}) => {
     }
   }
 
+  if (source.venue !== undefined) {
+    if (typeof source.venue !== 'string' || source.venue.trim().length > 120) {
+      errors.push('La sede debe ser texto de hasta 120 caracteres.');
+    } else {
+      data.venue = source.venue.trim();
+    }
+  }
+
   if (data.startDate && data.endDate) {
     if (data.endDate < data.startDate) {
       errors.push('La fecha de fin debe ser igual o posterior a la fecha de inicio.');

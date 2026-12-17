@@ -43,6 +43,8 @@ const tournamentSchema = new mongoose.Schema(
     zoneFormat: { type: String, enum: ["round_robin", "rounds"], default: "round_robin" },
     // Length of one proposed match, in minutes.
     matchDurationMinutes: { type: Number, default: 90, min: 30, max: 240 },
+    // Venue printed on the planilla header; set by the admin per tournament.
+    venue: { type: String, trim: true, maxlength: 120, default: '' },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "Admin", default: null },
     activatedAt: { type: Date, default: null },
   },
