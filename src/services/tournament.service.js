@@ -562,12 +562,36 @@ async function deleteCategory({ companyId, tournamentId, categoryId }) {
   });
   if (teams > 0) return fail(409, 'No se puede eliminar una categoría con parejas registradas.');
   const played = await TournamentMatch.countDocuments({ companyId, category: categoryId, status: 'played' });
-  if (played > 0) return fail(409, 'No se puede eliminar una categoría con partidos jugados.');
+  const playedZones = await TournamentZoneMatch.countDocuments({ companyId, category: categoryId, status: 'played' });
+  if (played > 0 || playedZones > 0) return fail(409, 'No se puede eliminar una categoría con partidos jugados.');
 
-  // Cascade the remaining children so no orphan team/match rows survive.
+  // Cascade every child so no orphan team, match, zone or schedule row survives.
+  const teamIds = (await TournamentTeam.find({ companyId, tournament: tournamentId, category: categoryId }).lean()).map((team) => team._id);
+  await TournamentAvailability.deleteMany({ companyId, tournament: tournamentId, team: { $in: teamIds } });
+  await TournamentZoneMatch.deleteMany({ companyId, tournament: tournamentId, category: categoryId });
   await TournamentTeam.deleteMany({ companyId, tournament: tournamentId, category: categoryId });
   await TournamentMatch.deleteMany({ companyId, tournament: tournamentId, category: categoryId });
   await TournamentCategory.findOneAndDelete({ _id: categoryId, companyId, tournament: tournamentId });
+  return ok(200, { _id: categoryId });
+}
+
+// Removes only the elimination bracket. Teams, availability and zone matches stay,
+// so the category can move on to zones.
+async function deleteBracket({ companyId, tournamentId, categoryId }) {
+  const parent = await ensureCategory(companyId, tournamentId, categoryId);
+  if (parent.error) return parent.error;
+  if (parent.tournament.status !== 'in_progress') {
+    return fail(409, 'Solo se puede borrar la llave con el torneo en curso.');
+  }
+  const played = await TournamentMatch.countDocuments({ companyId, category: categoryId, status: 'played' });
+  if (played > 0) return fail(409, 'No se puede borrar una llave con partidos jugados.');
+
+  await TournamentMatch.deleteMany({ companyId, tournament: tournamentId, category: categoryId });
+  const zones = await TournamentZoneMatch.countDocuments({ companyId, category: categoryId });
+  await TournamentCategory.findOneAndUpdate(
+    { _id: categoryId, companyId },
+    { $set: { bracketSize: null, bracketStale: false, status: zones > 0 ? 'active' : 'draft' } },
+  );
   return ok(200, { _id: categoryId });
 }
 
@@ -1159,6 +1183,7 @@ module.exports = {
   createCategory,
   updateCategory,
   deleteCategory,
+  deleteBracket,
   listTeams,
   availabilityStatus,
   createTeam,

@@ -69,6 +69,8 @@ const resetState = () => {
   ];
   state.teams = [];
   state.matches = [];
+  state.zoneMatches = [];
+  state.availability = [];
   state.courts = [
     { _id: COURT_A, companyId: COMPANY_A, name: 'Cancha A', isActive: true },
     { _id: COURT_A2, companyId: COMPANY_A, name: 'Cancha A2', isActive: true },
@@ -1547,4 +1549,68 @@ test('manual seeding fills missing seeds in registration order', async () => {
   const firstRound = state.matches.filter((match) => match.round === 1);
   const pair = firstRound.find((match) => match.teamA === hexId(0xe001));
   assert.equal(pair.teamB, hexId(0xe004));
+});
+
+test('deleting a bracket removes its matches, keeps teams, and leaves the category ready for zones', async () => {
+  await setupFourTeamBracket();
+  const teamsBefore = state.teams.length;
+  const res = await call(
+    controller.deleteBracket,
+    adminReq(COMPANY_A, { params: { id: TOURNAMENT_A, categoryId: CATEGORY_A } }),
+  );
+  assert.equal(res.statusCode, 200);
+  assert.equal(state.matches.filter((match) => match.category === CATEGORY_A).length, 0);
+  assert.equal(state.teams.length, teamsBefore);
+  const category = state.categories.find((item) => item._id === CATEGORY_A);
+  assert.equal(category.bracketSize, null);
+  assert.equal(category.status, 'draft');
+});
+
+test('deleting a bracket with a played match is rejected', async () => {
+  await setupFourTeamBracket();
+  state.matches.forEach((match) => { match.status = 'played'; });
+  const res = await call(
+    controller.deleteBracket,
+    adminReq(COMPANY_A, { params: { id: TOURNAMENT_A, categoryId: CATEGORY_A } }),
+  );
+  assert.equal(res.statusCode, 409);
+  assert.ok(state.matches.length > 0);
+});
+
+test('deleting a category with a played zone match is rejected', async () => {
+  resetState();
+  state.zoneMatches.push({
+    _id: hexId(0xfa),
+    companyId: COMPANY_A,
+    tournament: TOURNAMENT_A,
+    category: CATEGORY_A,
+    status: 'played',
+  });
+  const res = await call(
+    controller.deleteCategory,
+    adminReq(COMPANY_A, { params: { id: TOURNAMENT_A, categoryId: CATEGORY_A } }),
+  );
+  assert.equal(res.statusCode, 409);
+  assert.equal(state.zoneMatches.length, 1);
+});
+
+test('deleting a category cascades its zone matches and the availability of its teams', async () => {
+  resetState();
+  state.teams.push({
+    _id: hexId(0xfb), companyId: COMPANY_A, tournament: TOURNAMENT_A, category: CATEGORY_A, status: 'withdrawn',
+  });
+  state.zoneMatches.push({
+    _id: hexId(0xfc), companyId: COMPANY_A, tournament: TOURNAMENT_A, category: CATEGORY_A, status: 'pending',
+  });
+  state.availability.push(
+    { _id: hexId(0xfd), companyId: COMPANY_A, tournament: TOURNAMENT_A, team: hexId(0xfb), player: 1, ranges: [] },
+    { _id: hexId(0xfe), companyId: COMPANY_A, tournament: TOURNAMENT_A, team: hexId(0xf1), player: 1, ranges: [] },
+  );
+  const res = await call(
+    controller.deleteCategory,
+    adminReq(COMPANY_A, { params: { id: TOURNAMENT_A, categoryId: CATEGORY_A } }),
+  );
+  assert.equal(res.statusCode, 200);
+  assert.equal(state.zoneMatches.length, 0);
+  assert.equal(state.availability.length, 1, 'availability of other teams stays');
 });

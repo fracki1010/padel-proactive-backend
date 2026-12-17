@@ -116,6 +116,14 @@ const deleteCategory = withCompany((req, companyId) =>
   }),
 );
 
+const deleteBracket = withCompany((req, companyId) =>
+  service.deleteBracket({
+    companyId,
+    tournamentId: req.params.id,
+    categoryId: req.params.categoryId,
+  }),
+);
+
 // ── Teams ───────────────────────────────────────────────────────────────────
 
 const listTeams = withCompany((req, companyId) =>
@@ -319,6 +327,7 @@ module.exports = {
   createCategory,
   updateCategory,
   deleteCategory,
+  deleteBracket,
   listTeams,
   createTeam,
   updateTeam,
