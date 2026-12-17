@@ -1782,3 +1782,13 @@ test('the circuit ranking answers with an empty list when there are no tournamen
   assert.equal(res.statusCode, 200);
   assert.deepEqual(res.payload.data.rows, []);
 });
+
+test('the format plan refuses a category with fewer than four registered pairs', async () => {
+  resetState();
+  const res = await call(
+    controller.getFormatPlan,
+    adminReq(COMPANY_A, { params: { id: TOURNAMENT_A, categoryId: CATEGORY_A }, query: {} }),
+  );
+  assert.equal(res.statusCode, 400);
+  assert.match(res.payload.error, /al menos 4 parejas/);
+});

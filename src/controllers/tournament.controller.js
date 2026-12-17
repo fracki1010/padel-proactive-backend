@@ -262,6 +262,15 @@ const getSeedProposal = withCompany((req, companyId) =>
   schedule.seedProposal({ companyId, tournamentId: req.params.id, categoryId: req.params.categoryId }),
 );
 
+const getFormatPlan = withCompany((req, companyId) =>
+  schedule.formatPlan({
+    companyId,
+    tournamentId: req.params.id,
+    categoryId: req.params.categoryId,
+    dayMinutes: req.query?.dayMinutes !== undefined ? Number(req.query.dayMinutes) : undefined,
+  }),
+);
+
 const applySeeds = withCompany((req, companyId) =>
   schedule.applySeeds({
     companyId,
@@ -351,6 +360,7 @@ module.exports = {
   swapBracketSlots,
   getCircuitRanking,
   getSeedProposal,
+  getFormatPlan,
   applySeeds,
   getZones,
   recordZoneResult,

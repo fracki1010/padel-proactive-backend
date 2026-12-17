@@ -4,6 +4,7 @@
 // proposal for tournaments. Pure rules live in tournamentScheduling.js; this
 // file reads and writes the database and calls those rules.
 
+const { planFormats } = require('./tournamentPlanner');
 const Tournament = require('../models/tournament.model');
 const TournamentCategory = require('../models/tournamentCategory.model');
 const TournamentTeam = require('../models/tournamentTeam.model');
@@ -893,6 +894,30 @@ async function seedProposal({ companyId, tournamentId, categoryId }) {
   return ok(200, { rows });
 }
 
+// Format options for the registered pairs of a category, fitted to the tournament days.
+// Read-only: nothing is written. dayMinutes is the playable time per court per day.
+async function formatPlan({ companyId, tournamentId, categoryId, dayMinutes = 600 }) {
+  const tournament = await loadTournament(companyId, tournamentId);
+  if (!tournament) return fail(404, 'Torneo no encontrado.');
+  const category = await loadCategory(companyId, tournamentId, categoryId);
+  if (!category) return fail(404, 'Categoría no encontrada.');
+  const teams = await TournamentTeam.find({ companyId, category: categoryId, status: 'registered' }).lean();
+  if (teams.length < 4) return fail(400, 'Hacen falta al menos 4 parejas para comparar formatos.');
+  if (!tournament.startDate || !tournament.endDate) return fail(400, 'El torneo necesita fecha de inicio y fin.');
+  const days = Math.round((Date.parse(`${tournament.endDate}T00:00:00Z`) - Date.parse(`${tournament.startDate}T00:00:00Z`)) / 86400000) + 1;
+  const byKey = new Map((await circuitRankingOf(companyId)).map((row) => [row.key, row]));
+  const strengths = proposeSeeds(teams, byKey).map((row) => row.points);
+  const plan = planFormats({
+    teams: teams.length,
+    days,
+    courts: (tournament.courts || []).length,
+    dayMinutes,
+    matchMinutes: tournament.matchDurationMinutes,
+    strengths,
+  });
+  return ok(200, { ...plan, teams: teams.length, dayMinutes });
+}
+
 // Saves the admin's seeds. Each team gets one seed; seeds are unique within the category.
 async function applySeeds({ companyId, tournamentId, categoryId, seeds }) {
   const tournament = await loadTournament(companyId, tournamentId);
@@ -924,6 +949,7 @@ async function applySeeds({ companyId, tournamentId, categoryId, seeds }) {
 module.exports = {
   getCircuitRanking,
   seedProposal,
+  formatPlan,
   applySeeds,
   moveTeamToZone,
   swapBracketSlots,

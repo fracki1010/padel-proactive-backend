@@ -41,6 +41,7 @@ router.put("/:id/categories/:categoryId/matches/:matchId/schedule", controller.s
 router.post("/:id/categories/:categoryId/zones", controller.generateZones);
 router.post("/:id/categories/:categoryId/zones/move", controller.moveZoneTeam);
 router.get("/:id/categories/:categoryId/seeds/proposal", controller.getSeedProposal);
+router.get("/:id/categories/:categoryId/format-plan", controller.getFormatPlan);
 router.post("/:id/categories/:categoryId/seeds", controller.applySeeds);
 router.post("/:id/categories/:categoryId/bracket/swap", controller.swapBracketSlots);
 router.get("/:id/categories/:categoryId/zones", controller.getZones);
