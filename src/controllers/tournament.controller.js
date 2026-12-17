@@ -237,7 +237,12 @@ const scheduleMatch = withCompany((req, companyId) =>
 // ── Zones, playoff and schedule ─────────────────────────────────────────────
 
 const generateZones = withCompany((req, companyId) =>
-  schedule.generateZones({ companyId, tournamentId: req.params.id, categoryId: req.params.categoryId }),
+  schedule.generateZones({
+    companyId,
+    tournamentId: req.params.id,
+    categoryId: req.params.categoryId,
+    zoneSizes: req.body?.zoneSizes,
+  }),
 );
 
 const getZones = withCompany((req, companyId) =>

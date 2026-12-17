@@ -1,0 +1,34 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { buildZoneFixtures } = require('../services/tournamentScheduling');
+
+const ids = (n) => Array.from({ length: n }, (_, i) => `t${i + 1}`);
+
+test('default sizes put the extra teams in the last zones: 11 teams in 3 zones are 3-4-4', () => {
+  const result = buildZoneFixtures(ids(11), 3);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.zones.map((zone) => zone.teamIds.length), [3, 4, 4]);
+  assert.equal(result.zones[1].matches.length, 6); // round robin of four
+  assert.equal(result.zones[0].matches.length, 3); // round robin of three
+});
+
+test('an explicit size list is used as given when it adds up', () => {
+  const result = buildZoneFixtures(ids(10), 3, [3, 3, 4]);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.zones.map((zone) => zone.teamIds.length), [3, 3, 4]);
+});
+
+test('an explicit size list that does not add up is refused', () => {
+  const result = buildZoneFixtures(ids(10), 3, [3, 3, 3]);
+  assert.equal(result.ok, false);
+});
+
+test('a size list with the wrong number of zones is refused', () => {
+  const result = buildZoneFixtures(ids(10), 3, [5, 5]);
+  assert.equal(result.ok, false);
+});
+
+test('a zone smaller than two teams is refused', () => {
+  const result = buildZoneFixtures(ids(4), 2, [1, 3]);
+  assert.equal(result.ok, false);
+});

@@ -220,7 +220,7 @@ async function setZoneDraw({ companyId, tournamentId, categoryId, zone, order })
 }
 
 // T8 — generate zones from the registered teams of one category.
-async function generateZones({ companyId, tournamentId, categoryId }) {
+async function generateZones({ companyId, tournamentId, categoryId, zoneSizes }) {
   const tournament = await loadTournament(companyId, tournamentId);
   if (!tournament) return fail(404, 'Torneo no encontrado.');
   const category = await loadCategory(companyId, tournamentId, categoryId);
@@ -239,9 +239,12 @@ async function generateZones({ companyId, tournamentId, categoryId }) {
   const teams = await TournamentTeam.find({ companyId, tournament: tournamentId, category: categoryId, status: 'registered' }).sort({ createdAt: 1, _id: 1 }).lean();
   const teamIds = teams.map((team) => String(team._id));
   const rounds = tournament.zoneFormat === 'rounds';
+  if (rounds && zoneSizes !== undefined && zoneSizes !== null) {
+    return fail(400, 'Con formato de rondas todas las zonas son de cuatro parejas.');
+  }
   const fixtures = rounds
     ? buildRoundsZoneFixtures(teamIds, tournament.zoneCount)
-    : buildZoneFixtures(teamIds, tournament.zoneCount);
+    : buildZoneFixtures(teamIds, tournament.zoneCount, zoneSizes);
   if (!fixtures.ok) return fail(400, fixtures.error);
 
   // Rounds format: only the first two matches of each zone exist now; the crossings are

@@ -28,19 +28,43 @@ const byDateThenStart = (a, b) =>
   a.date === b.date ? toMinutes(a.start) - toMinutes(b.start) : a.date < b.date ? -1 : 1;
 
 // T1 — zone fixtures. Teams are split in equal zones; every pair in a zone meets once.
-const buildZoneFixtures = (teamIds, zoneCount) => {
+// Default zone sizes: the first zones get the base size and the last zones get one
+// extra team, so 11 teams in 3 zones are 3-4-4. An explicit list must match the
+// zone count and add up to the team count.
+const zoneSizesFor = (teamCount, zoneCount, zoneSizes) => {
+  if (zoneSizes === undefined || zoneSizes === null) {
+    const base = Math.floor(teamCount / zoneCount);
+    const extra = teamCount % zoneCount;
+    return Array.from({ length: zoneCount }, (_, index) => (index >= zoneCount - extra ? base + 1 : base));
+  }
+  if (!Array.isArray(zoneSizes) || zoneSizes.length !== zoneCount) {
+    return fail('Indicá un tamaño por zona.');
+  }
+  if (!zoneSizes.every((size) => Number.isInteger(size) && size >= 2)) {
+    return fail('Cada zona necesita al menos dos parejas.');
+  }
+  if (zoneSizes.reduce((sum, size) => sum + size, 0) !== teamCount) {
+    return fail('Los tamaños de zona no suman la cantidad de parejas.');
+  }
+  return zoneSizes;
+};
+
+const buildZoneFixtures = (teamIds, zoneCount, zoneSizes) => {
   if (!Number.isInteger(zoneCount) || zoneCount < 1 || zoneCount > 26) {
     return fail('Cantidad de zonas inválida.');
   }
-  if (teamIds.length === 0 || teamIds.length % zoneCount !== 0) {
-    return fail('Las parejas no se reparten en zonas iguales.');
-  }
-  const size = teamIds.length / zoneCount;
-  if (size < 2) return fail('Cada zona necesita al menos dos parejas.');
+  if (teamIds.length === 0) return fail('Las parejas no se reparten en zonas iguales.');
+  const sizes = zoneSizesFor(teamIds.length, zoneCount, zoneSizes);
+  if (sizes && sizes.ok === false) return sizes;
+  if (!Array.isArray(sizes)) return fail('Tamaños de zona inválidos.');
+  if (sizes.some((size) => size < 2)) return fail('Cada zona necesita al menos dos parejas.');
 
   const zones = [];
+  let offset = 0;
   for (let index = 0; index < zoneCount; index += 1) {
-    const ids = teamIds.slice(index * size, (index + 1) * size);
+    const size = sizes[index];
+    const ids = teamIds.slice(offset, offset + size);
+    offset += size;
     const matches = [];
     for (let i = 0; i < ids.length; i += 1) {
       for (let j = i + 1; j < ids.length; j += 1) matches.push([ids[i], ids[j]]);

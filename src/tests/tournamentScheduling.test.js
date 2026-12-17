@@ -36,10 +36,10 @@ test('zone names follow the reference order A, B, C, D', () => {
   assert.deepEqual(result.zones.map((zone) => zone.name), ['A', 'B', 'C', 'D']);
 });
 
-test('teams that do not split evenly into zones are refused', () => {
+test('teams that do not split evenly get the extra teams in the last zones', () => {
   const result = buildZoneFixtures(TEAMS_12.slice(0, 10), 4);
-  assert.equal(result.ok, false);
-  assert.match(result.error, /zona/i);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.zones.map((zone) => zone.teamIds.length), [2, 2, 3, 3]);
 });
 
 // T2 — standings
