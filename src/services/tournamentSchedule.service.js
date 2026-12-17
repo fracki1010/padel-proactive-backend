@@ -35,6 +35,9 @@ const {
   numberMatches,
   roundRobinPairs,
   moveTeamBetweenZones,
+  zoneSizesFor,
+  serpentineGroups,
+  zonesFromGroups,
 } = require('./tournamentScheduling');
 const { resolveSets } = require('./tournamentSets');
 const Court = require('../models/court.model');
@@ -244,9 +247,25 @@ async function generateZones({ companyId, tournamentId, categoryId, zoneSizes })
   if (rounds && zoneSizes !== undefined && zoneSizes !== null) {
     return fail(400, 'Con formato de rondas todas las zonas son de cuatro parejas.');
   }
-  const fixtures = rounds
-    ? buildRoundsZoneFixtures(teamIds, tournament.zoneCount)
-    : buildZoneFixtures(teamIds, tournament.zoneCount, zoneSizes);
+  // Seeded teams (admin-set `seed`) go first and are spread across the zones, round robin only.
+  const seeded = !rounds && teams.some((team) => Number.isInteger(team.seed));
+  let fixtures;
+  if (rounds) {
+    fixtures = buildRoundsZoneFixtures(teamIds, tournament.zoneCount);
+  } else if (seeded) {
+    const sizes = zoneSizesFor(teamIds.length, tournament.zoneCount, zoneSizes);
+    if (!Array.isArray(sizes)) return fail(400, sizes.error);
+    const ordered = [...teams].sort((a, b) => {
+      if (Number.isInteger(a.seed) && Number.isInteger(b.seed)) return a.seed - b.seed;
+      if (Number.isInteger(a.seed)) return -1;
+      if (Number.isInteger(b.seed)) return 1;
+      return 0;
+    });
+    const groups = serpentineGroups(ordered.map((team) => String(team._id)), sizes);
+    fixtures = zonesFromGroups(groups);
+  } else {
+    fixtures = buildZoneFixtures(teamIds, tournament.zoneCount, zoneSizes);
+  }
   if (!fixtures.ok) return fail(400, fixtures.error);
 
   // Rounds format: only the first two matches of each zone exist now; the crossings are

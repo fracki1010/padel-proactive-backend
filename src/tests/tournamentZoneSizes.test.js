@@ -53,3 +53,17 @@ test('moving a team into its own zone or to an unknown zone is refused', () => {
   assert.equal(moveTeamBetweenZones(zones, '1', 'A').ok, false);
   assert.equal(moveTeamBetweenZones(zones, '1', 'Z').ok, false);
 });
+
+const { serpentineGroups, zoneSizesFor } = require('../services/tournamentScheduling');
+
+test('seeds 1 and 2 land in different zones, and the rows alternate direction', () => {
+  const groups = serpentineGroups(['1', '2', '3', '4', '5', '6'], [3, 3]);
+  assert.deepEqual(groups, [['1', '4', '5'], ['2', '3', '6']]);
+  assert.notEqual(groups[0].includes('1'), groups[0].includes('2'));
+});
+
+test('serpentine respects uneven zone sizes', () => {
+  const groups = serpentineGroups(['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11'], zoneSizesFor(11, 3));
+  assert.deepEqual(groups.map((group) => group.length), [3, 4, 4]);
+  assert.equal(groups.flat().length, 11);
+});

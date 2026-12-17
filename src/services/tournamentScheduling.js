@@ -83,6 +83,36 @@ const roundRobinPairs = (ids) => {
   return pairs;
 };
 
+// Seeded distribution: teams in seed order fill the zones row by row, alternating the
+// direction each row (1 -> A, 2 -> B, then 3 -> B, 4 -> A...), so the best seeds land in
+// different zones. A zone that reaches its size is skipped.
+const serpentineGroups = (orderedIds, sizes) => {
+  const groups = sizes.map(() => []);
+  const indexes = sizes.map((_, index) => index);
+  let next = 0;
+  for (let row = 0; next < orderedIds.length; row += 1) {
+    const order = row % 2 === 0 ? indexes : [...indexes].reverse();
+    for (const zone of order) {
+      if (next >= orderedIds.length) break;
+      if (groups[zone].length < sizes[zone]) {
+        groups[zone].push(orderedIds[next]);
+        next += 1;
+      }
+    }
+  }
+  return groups;
+};
+
+// Zones from ready-made groups of team ids (names A, B, ...; round robin inside each).
+const zonesFromGroups = (groups) => ({
+  ok: true,
+  zones: groups.map((ids, index) => ({
+    name: String.fromCharCode(65 + index),
+    teamIds: ids,
+    matches: roundRobinPairs(ids),
+  })),
+});
+
 // Admin move: takes one team out of its zone and into another. `zones` maps zone
 // name to its ordered team ids; the result is a new map. Zones keep at least two teams.
 const moveTeamBetweenZones = (zones, teamId, toZone) => {
@@ -482,6 +512,9 @@ const blocksFromAvailable = (dates, availableByDate) => {
 module.exports = {
   blocksFromAvailable,
   numberMatches,
+  zoneSizesFor,
+  serpentineGroups,
+  zonesFromGroups,
   roundRobinPairs,
   moveTeamBetweenZones,
   buildZoneFixtures,
