@@ -31,6 +31,7 @@ const {
   pairOwnsPhone,
   clubDayWindow,
   freeFromBlocks,
+  numberMatches,
 } = require('./tournamentScheduling');
 const { resolveSets } = require('./tournamentSets');
 const Court = require('../models/court.model');
@@ -249,7 +250,7 @@ async function generateZones({ companyId, tournamentId, categoryId }) {
   const documents = fixtures.zones.flatMap((zone) =>
     firstMatches(zone).map(([teamA, teamB]) => ({ companyId, tournament: tournamentId, category: categoryId, zone: zone.name, round: 1, teamA, teamB })),
   );
-  await TournamentZoneMatch.insertMany(documents);
+  await TournamentZoneMatch.insertMany(numberMatches(documents, 1));
   return ok(200, { zones: fixtures.zones.map((zone) => ({ name: zone.name, teamIds: zone.teamIds, matches: firstMatches(zone).length })) });
 }
 
@@ -266,6 +267,12 @@ async function getZones({ companyId, tournamentId, categoryId }) {
   return ok(200, { zones, matches, playoff });
 }
 
+// Highest planilla number used by the zone matches of a category (0 when none).
+const lastZoneNumber = async (companyId, categoryId) => {
+  const matches = await TournamentZoneMatch.find({ companyId, category: categoryId }).lean();
+  return Math.max(0, ...matches.map((match) => match.number || 0));
+};
+
 // Rounds format: once both round-one matches of a zone are played, create its two
 // crossing matches (X and Y). The existence check makes a second call a no-op.
 async function createRoundTwoIfReady({ companyId, tournamentId, categoryId, zone }) {
@@ -278,9 +285,11 @@ async function createRoundTwoIfReady({ companyId, tournamentId, categoryId, zone
   const toResult = (match) => ({ teamA: String(match.teamA), teamB: String(match.teamB), winner: String(match.winner) });
   const crossings = crossingsFromRoundOne(toResult(roundOne[0]), toResult(roundOne[1]));
   if (!crossings.ok) return;
-  await TournamentZoneMatch.insertMany(
+  const first = (await lastZoneNumber(companyId, categoryId)) + 1;
+  await TournamentZoneMatch.insertMany(numberMatches(
     crossings.pairs.map(([teamA, teamB]) => ({ companyId, tournament: tournamentId, category: categoryId, zone, round: 2, teamA, teamB })),
-  );
+    first,
+  ));
 }
 
 // Set-by-set input when `sets` is sent; otherwise the totals form (setsA/setsB and
@@ -450,7 +459,7 @@ async function generatePlayoff({ companyId, tournamentId, categoryId }) {
       documents.push({ companyId, tournament: tournamentId, category: categoryId, round, position, status: 'pending' });
     }
   }
-  await TournamentMatch.insertMany(documents);
+  await TournamentMatch.insertMany(numberMatches(documents, (await lastZoneNumber(companyId, categoryId)) + 1, { byRound: true }));
   await TournamentCategory.findOneAndUpdate({ _id: categoryId, companyId }, { bracketSize, status: 'active', bracketStale: false });
   return ok(200, { bracketSize, crossings: crossings.pairs });
 }

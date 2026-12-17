@@ -20,6 +20,7 @@ const { applyPlayers } = require('./tournamentPlayers');
 const { computeCategoryRanking } = require('./tournamentRanking');
 const { categoryLevel, blockingLevel } = require('./tournamentCategoryLevel');
 const { resolveSets } = require('./tournamentSets');
+const { numberMatches } = require('./tournamentScheduling');
 const { normalizePhone } = require('../utils/identityNormalization');
 
 // Club-scoped client lookups for the player rules (spec R1–R2). Tenant-scoped
@@ -880,6 +881,10 @@ async function generateCategoryBracket({ companyId, tournamentId, categoryId, se
     winner: teamId(match.winner),
     status: match.status,
   }));
+  // Planilla numbers continue after the zone matches of the same category.
+  const zoneMatches = await TournamentZoneMatch.find({ companyId, category: categoryId }).lean();
+  const firstNumber = Math.max(0, ...zoneMatches.map((match) => match.number || 0)) + 1;
+  numberMatches(documents, firstNumber, { byRound: true });
   // `(category, round, position)` is unique, so the new bracket cannot coexist
   // with the old one. Snapshot the previous rows, replace, and restore them if
   // the insert fails — a failed regeneration must never destroy the bracket.

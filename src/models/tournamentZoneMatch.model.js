@@ -23,6 +23,8 @@ const tournamentZoneMatchSchema = new mongoose.Schema(
     gamesB: { type: Number, default: null, min: 0 },
     // Set-by-set detail; empty for matches recorded with totals only.
     sets: { type: [{ _id: false, a: Number, b: Number, superTiebreak: Boolean }], default: [] },
+    // Planilla number inside the category: zones first, then the bracket continues.
+    number: { type: Number, default: null, min: 1 },
     winner: { type: mongoose.Schema.Types.ObjectId, ref: "TournamentTeam", default: null },
     status: { type: String, enum: ["pending", "played"], default: "pending" },
     scheduleStatus: {

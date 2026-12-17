@@ -381,6 +381,16 @@ const proposeSchedule = ({ matches, availability, courts, durationMinutes, stepM
   });
 };
 
+// Planilla numbering: consecutive numbers from `first`. With byRound, bracket matches
+// are numbered in round order, then position.
+const numberMatches = (documents, first, { byRound = false } = {}) => {
+  const ordered = byRound
+    ? [...documents].sort((x, y) => x.round - y.round || x.position - y.position)
+    : documents;
+  ordered.forEach((doc, index) => { doc.number = first + index; });
+  return documents;
+};
+
 // Blocked ranges for each date: the complement of the times the pair CAN play that
 // day. A date with no available window is blocked all day. Blocks run 00:00-24:00.
 const blocksFromAvailable = (dates, availableByDate) => {
@@ -401,6 +411,7 @@ const blocksFromAvailable = (dates, availableByDate) => {
 
 module.exports = {
   blocksFromAvailable,
+  numberMatches,
   buildZoneFixtures,
   buildRoundsZoneFixtures,
   crossingsFromRoundOne,

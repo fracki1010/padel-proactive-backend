@@ -28,6 +28,8 @@ const tournamentMatchSchema = new mongoose.Schema(
     scoreB: { type: Number, default: null },
     // Set-by-set detail; empty for matches recorded with set counts only.
     sets: { type: [{ _id: false, a: Number, b: Number, superTiebreak: Boolean }], default: [] },
+    // Planilla number inside the category: zones first, then the bracket continues.
+    number: { type: Number, default: null, min: 1 },
     status: { type: String, enum: ["pending", "ready", "played", "bye"], default: "pending" },
     court: { type: mongoose.Schema.Types.ObjectId, ref: "Court", default: null },
     date: {
