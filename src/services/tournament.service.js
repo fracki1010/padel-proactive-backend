@@ -806,6 +806,7 @@ const toBracketResponse = (matches, bracketSize) => {
     rounds.get(round).push({
       _id: match._id,
       round,
+      number: match.number ?? null,
       position: match.position,
       teamA: match.teamA || null,
       teamB: match.teamB || null,
