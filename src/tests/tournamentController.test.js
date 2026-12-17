@@ -1752,3 +1752,33 @@ test('a bracket swap is refused when one of the matches is played', async () => 
   );
   assert.equal(res.statusCode, 409);
 });
+
+// ── Circuit points and seeds ───────────────────────────────────────────────
+
+test('a negative point in the scale is refused', async () => {
+  resetState();
+  const res = await call(
+    controller.updateTournament,
+    adminReq(COMPANY_A, { params: { id: TOURNAMENT_A }, body: { pointsScale: { champion: -5 } } }),
+  );
+  assert.equal(res.statusCode, 400);
+});
+
+test('applying seeds refuses a repeated seed before touching the database', async () => {
+  resetState();
+  const res = await call(
+    controller.applySeeds,
+    adminReq(COMPANY_A, {
+      params: { id: TOURNAMENT_A, categoryId: CATEGORY_A },
+      body: { seeds: [{ teamId: TEAM_1, seed: 1 }, { teamId: hexId(0xe2), seed: 1 }] },
+    }),
+  );
+  assert.equal(res.statusCode, 400);
+});
+
+test('the circuit ranking answers with an empty list when there are no tournaments', async () => {
+  resetState();
+  const res = await call(controller.getCircuitRanking, adminReq(COMPANY_A, { params: {} }));
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(res.payload.data.rows, []);
+});

@@ -43,6 +43,16 @@ const tournamentSchema = new mongoose.Schema(
     zoneFormat: { type: String, enum: ["round_robin", "rounds"], default: "round_robin" },
     // Length of one proposed match, in minutes.
     matchDurationMinutes: { type: Number, default: 90, min: 30, max: 240 },
+    // Circuit points per result; the admin edits it per tournament. Defaults in tournamentCircuit.js.
+    pointsScale: {
+      zoneWin: { type: Number, default: 3, min: 0 },
+      earlyExit: { type: Number, default: 10, min: 0 },
+      quarterfinal: { type: Number, default: 20, min: 0 },
+      semifinal: { type: Number, default: 40, min: 0 },
+      finalist: { type: Number, default: 60, min: 0 },
+      champion: { type: Number, default: 100, min: 0 },
+      _id: false,
+    },
     // Venue printed on the planilla header; set by the admin per tournament.
     venue: { type: String, trim: true, maxlength: 120, default: '' },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "Admin", default: null },

@@ -21,6 +21,7 @@ const { computeCategoryRanking } = require('./tournamentRanking');
 const { categoryLevel, blockingLevel } = require('./tournamentCategoryLevel');
 const { resolveSets } = require('./tournamentSets');
 const { numberMatches } = require('./tournamentScheduling');
+const { SCALE_KEYS, withScale } = require('./tournamentCircuit');
 const { normalizePhone } = require('../utils/identityNormalization');
 
 // Club-scoped client lookups for the player rules (spec R1–R2). Tenant-scoped
@@ -130,6 +131,15 @@ const validateTournamentInput = (body = {}, { partial = false } = {}) => {
     } else {
       data.matchDurationMinutes = source.matchDurationMinutes;
     }
+  }
+
+  if (source.pointsScale !== undefined) {
+    const scale = source.pointsScale;
+    const invalid = !scale || typeof scale !== 'object' || Object.entries(scale).some(
+      ([key, value]) => (SCALE_KEYS.includes(key) ? !Number.isInteger(value) || value < 0 : false),
+    );
+    if (invalid) errors.push('Los puntos deben ser enteros de 0 o más.');
+    else data.pointsScale = withScale(scale);
   }
 
   if (source.venue !== undefined) {

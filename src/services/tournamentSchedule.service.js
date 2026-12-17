@@ -39,6 +39,7 @@ const {
   serpentineGroups,
   zonesFromGroups,
 } = require('./tournamentScheduling');
+const { categoryPoints, aggregateRanking, pairKey, proposeSeeds } = require('./tournamentCircuit');
 const { resolveSets } = require('./tournamentSets');
 const Court = require('../models/court.model');
 
@@ -849,7 +850,81 @@ async function swapBracketSlots({ companyId, tournamentId, categoryId, first, se
   return ok(200, { swapped: true });
 }
 
+// Club-wide circuit ranking: each category's points per pair, summed over every tournament.
+async function circuitRankingOf(companyId) {
+  const [tournaments, categories, teams, zoneMatches, bracketMatches] = await Promise.all([
+    Tournament.find({ companyId }).lean(),
+    TournamentCategory.find({ companyId }).lean(),
+    TournamentTeam.find({ companyId, status: 'registered' }).lean(),
+    TournamentZoneMatch.find({ companyId }).lean(),
+    TournamentMatch.find({ companyId }).lean(),
+  ]);
+  const scaleByTournament = new Map(tournaments.map((item) => [String(item._id), item.pointsScale]));
+  const entries = [];
+  for (const category of categories) {
+    const id = String(category._id);
+    const categoryTeams = teams.filter((team) => String(team.category) === id);
+    const points = categoryPoints({
+      teams: categoryTeams,
+      zoneMatches: zoneMatches.filter((match) => String(match.category) === id),
+      bracketMatches: bracketMatches.filter((match) => String(match.category) === id),
+      bracketSize: category.bracketSize,
+      scale: scaleByTournament.get(String(category.tournament)),
+    });
+    for (const team of categoryTeams) {
+      entries.push({ key: pairKey(team), name: team.name, points: points.get(String(team._id)) || 0 });
+    }
+  }
+  return aggregateRanking(entries);
+}
+
+const getCircuitRanking = async ({ companyId }) => ok(200, { rows: await circuitRankingOf(companyId) });
+
+// Seeds proposed from the circuit ranking. Nothing is saved until the admin applies them.
+async function seedProposal({ companyId, tournamentId, categoryId }) {
+  const tournament = await loadTournament(companyId, tournamentId);
+  if (!tournament) return fail(404, 'Torneo no encontrado.');
+  const category = await loadCategory(companyId, tournamentId, categoryId);
+  if (!category) return fail(404, 'Categoría no encontrada.');
+  const teams = await TournamentTeam.find({ companyId, category: categoryId, status: 'registered' }).lean();
+  const byKey = new Map((await circuitRankingOf(companyId)).map((row) => [row.key, row]));
+  const currentSeed = new Map(teams.map((team) => [String(team._id), team.seed ?? null]));
+  const rows = proposeSeeds(teams, byKey).map((row) => ({ ...row, currentSeed: currentSeed.get(row.teamId) }));
+  return ok(200, { rows });
+}
+
+// Saves the admin's seeds. Each team gets one seed; seeds are unique within the category.
+async function applySeeds({ companyId, tournamentId, categoryId, seeds }) {
+  const tournament = await loadTournament(companyId, tournamentId);
+  if (!tournament) return fail(404, 'Torneo no encontrado.');
+  const category = await loadCategory(companyId, tournamentId, categoryId);
+  if (!category) return fail(404, 'Categoría no encontrada.');
+  if (!Array.isArray(seeds) || seeds.length === 0) return fail(400, 'Indicá una semilla por pareja.');
+  if (seeds.some((item) => !item || !item.teamId || !Number.isInteger(item.seed) || item.seed < 1)) {
+    return fail(400, 'Cada semilla debe ser un entero positivo.');
+  }
+  const values = seeds.map((item) => item.seed);
+  const ids = seeds.map((item) => String(item.teamId));
+  if (new Set(values).size !== values.length) return fail(400, 'Las semillas no pueden repetirse.');
+  if (new Set(ids).size !== ids.length) return fail(400, 'Una pareja no puede tener dos semillas.');
+
+  const teams = await TournamentTeam.find({ companyId, category: categoryId, status: 'registered' }).lean();
+  const known = new Set(teams.map((team) => String(team._id)));
+  if (ids.some((id) => !known.has(id))) return fail(400, 'Hay una pareja que no está en la categoría.');
+
+  for (const item of seeds) {
+    await TournamentTeam.findOneAndUpdate(
+      { _id: item.teamId, companyId, category: categoryId },
+      { $set: { seed: item.seed } },
+    );
+  }
+  return ok(200, { applied: seeds.length });
+}
+
 module.exports = {
+  getCircuitRanking,
+  seedProposal,
+  applySeeds,
   moveTeamToZone,
   swapBracketSlots,
   generateZones,

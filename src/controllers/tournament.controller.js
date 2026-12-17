@@ -256,6 +256,21 @@ const swapBracketSlots = withCompany((req, companyId) =>
   }),
 );
 
+const getCircuitRanking = withCompany((req, companyId) => schedule.getCircuitRanking({ companyId }));
+
+const getSeedProposal = withCompany((req, companyId) =>
+  schedule.seedProposal({ companyId, tournamentId: req.params.id, categoryId: req.params.categoryId }),
+);
+
+const applySeeds = withCompany((req, companyId) =>
+  schedule.applySeeds({
+    companyId,
+    tournamentId: req.params.id,
+    categoryId: req.params.categoryId,
+    seeds: req.body?.seeds,
+  }),
+);
+
 const generateZones = withCompany((req, companyId) =>
   schedule.generateZones({
     companyId,
@@ -334,6 +349,9 @@ module.exports = {
   generateZones,
   moveZoneTeam,
   swapBracketSlots,
+  getCircuitRanking,
+  getSeedProposal,
+  applySeeds,
   getZones,
   recordZoneResult,
   setZoneDraw,
