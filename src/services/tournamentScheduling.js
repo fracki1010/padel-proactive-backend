@@ -140,6 +140,7 @@ const computeZoneStandings = (teamIds, results, drawOrder = []) => {
     setsLost: row.setsLost,
     setDiff: row.setsWon - row.setsLost,
     gameDiff: row.gamesKnown ? row.gamesWon - row.gamesLost : null,
+    gamesWon: row.gamesKnown ? row.gamesWon : null,
   }));
 
   const drawIndex = (teamId) => drawOrder.indexOf(teamId);
@@ -149,13 +150,16 @@ const computeZoneStandings = (teamIds, results, drawOrder = []) => {
     if (x.gameDiff !== null && y.gameDiff !== null && x.gameDiff !== y.gameDiff) {
       return y.gameDiff - x.gameDiff;
     }
+    if (x.gamesWon !== null && y.gamesWon !== null && x.gamesWon !== y.gamesWon) {
+      return y.gamesWon - x.gamesWon;
+    }
     const xDraw = drawIndex(x.teamId);
     const yDraw = drawIndex(y.teamId);
     if (xDraw !== -1 && yDraw !== -1) return xDraw - yDraw;
     return 0;
   });
 
-  const tieKey = (row) => `${row.wins}|${row.setDiff}|${row.gameDiff}`;
+  const tieKey = (row) => `${row.wins}|${row.setDiff}|${row.gameDiff}|${row.gamesWon}`;
   const groups = new Map();
   for (const row of standings) {
     if (!groups.has(tieKey(row))) groups.set(tieKey(row), []);

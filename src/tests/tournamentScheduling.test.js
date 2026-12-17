@@ -335,3 +335,17 @@ test('free time is the window minus the blocks, per tournament date', () => {
   assert.deepEqual(freeFromBlocks(['2026-12-03'], window, [{ date: day, start: '16:00', end: '24:00' }]), [{ date: '2026-12-03', start: '16:00', end: '24:00' }]);
 });
 
+
+test('zone standings break a games-difference tie by games won', () => {
+  // Every team: 1 win, 3 sets won, 3 lost, game difference 0.
+  // Games won: A 11, C 11, B 10. Only the games-won tiebreak separates B from A and C.
+  const results = [
+    { teamA: 'A', teamB: 'B', winner: 'A', setsA: 2, setsB: 1, gamesA: 6, gamesB: 4 },
+    { teamA: 'B', teamB: 'C', winner: 'B', setsA: 2, setsB: 1, gamesA: 6, gamesB: 4 },
+    { teamA: 'C', teamB: 'A', winner: 'C', setsA: 2, setsB: 1, gamesA: 7, gamesB: 5 },
+  ];
+  const standings = computeZoneStandings(['A', 'B', 'C'], results, ['B', 'A', 'C']);
+  assert.deepEqual(standings.map((row) => row.teamId), ['A', 'C', 'B']);
+  assert.equal(standings[0].gamesWon, 11);
+  assert.equal(standings[2].gamesWon, 10);
+});
