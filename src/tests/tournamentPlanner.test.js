@@ -73,7 +73,7 @@ test('each option explains what will be built in plain sentences', () => {
   const plan = planFormats({ teams: 16, days: 5, ...base });
   const option = byId(plan, 'round_robin-8');
   assert.ok(option.explanation.some((line) => line.startsWith('8 zonas (2-2-2-2-2-2-2-2 parejas)')));
-  assert.ok(option.explanation.some((line) => line.includes('1° contra 1°')));
+  assert.ok(option.explanation.some((line) => line.includes('el 1° de una contra el 2° de la otra')));
   assert.ok(option.explanation.some((line) => line.includes('Total: 23 partidos')));
 });
 
@@ -81,5 +81,5 @@ test('the four-zone explanation names the real quarterfinal crossings', () => {
   const plan = planFormats({ teams: 16, days: 5, ...base });
   const option = byId(plan, 'round_robin-4');
   assert.ok(option.explanation.some((line) => line.includes('A1 contra C2, B1 contra D2, C1 contra A2 y D1 contra B2')));
-  assert.ok(!option.explanation.some((line) => line.includes('1° contra 1°')));
+  assert.ok(!option.explanation.some((line) => line.includes('el 1° de una contra el 2° de la otra')));
 });

@@ -20,11 +20,11 @@ test('a first place never meets a second place from its own zone', () => {
   }
 });
 
-test('neighbouring zones meet first vs first, then second vs second', () => {
+test('zone i meets zone i+4: first of one against second of the other', () => {
   const result = playoffCrossingsEight(zones());
   assert.deepEqual(result.pairs, [
-    ['A1', 'B1'], ['C1', 'D1'], ['E1', 'F1'], ['G1', 'H1'],
-    ['A2', 'B2'], ['C2', 'D2'], ['E2', 'F2'], ['G2', 'H2'],
+    ['A1', 'E2'], ['E1', 'A2'], ['B1', 'F2'], ['F1', 'B2'],
+    ['C1', 'G2'], ['G1', 'C2'], ['D1', 'H2'], ['H1', 'D2'],
   ]);
 });
 
