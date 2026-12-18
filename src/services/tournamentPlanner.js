@@ -115,9 +115,12 @@ const explain = (option) => {
   }
   const sentences = [];
   if (option.format === 'round_robin') {
+    const crossing = option.zoneCount === 8
+      ? 'Pasan los dos primeros de cada zona. Zonas vecinas se cruzan 1° contra 1° y luego 2° contra 2°.'
+      : 'Pasan los dos primeros de cada zona. Cruces de cuartos: A1 contra C2, B1 contra D2, C1 contra A2 y D1 contra B2.';
     sentences.push(
       `${option.zoneCount} zonas (${option.zoneSizes.join('-')} parejas). Cada pareja juega contra todas las de su zona.`,
-      'Pasan los dos primeros de cada zona. Zonas vecinas se cruzan 1° contra 1° y luego 2° contra 2°.',
+      crossing,
     );
   } else {
     sentences.push(
@@ -125,7 +128,10 @@ const explain = (option) => {
       'Pasan dos por zona a octavos.',
     );
   }
-  sentences.push(`Cada zona tiene ${option.matchesPerPairMin === option.matchesPerPairMax ? option.matchesPerPairMin : `${option.matchesPerPairMin} a ${option.matchesPerPairMax}`} partidos por pareja.`);
+  const perPair = option.matchesPerPairMin === option.matchesPerPairMax
+    ? `${option.matchesPerPairMin}`
+    : `entre ${option.matchesPerPairMin} y ${option.matchesPerPairMax}`;
+  sentences.push(`Partidos de zona por pareja: ${perPair}.`);
   sentences.push(`Total: ${option.totalMatches} partidos.`);
   return sentences;
 };
