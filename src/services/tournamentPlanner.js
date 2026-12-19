@@ -116,7 +116,7 @@ const explain = (option) => {
   const sentences = [];
   if (option.format === 'round_robin') {
     const crossing = option.zoneCount === 8
-      ? 'Pasan los dos primeros de cada zona. Zonas opuestas se cruzan: el 1° de una contra el 2° de la otra (A con E, B con F, C con G, D con H).'
+      ? 'Pasan los dos de cada zona a octavos (el 1° gana la zona y el 2° la pierde). El 1° de una zona juega contra el 2° de la zona opuesta: A con E, B con F, C con G, D con H.'
       : 'Pasan los dos primeros de cada zona. Cruces de cuartos: A1 contra C2, B1 contra D2, C1 contra A2 y D1 contra B2.';
     sentences.push(
       `${option.zoneCount} zonas (${option.zoneSizes.join('-')} parejas). Cada pareja juega contra todas las de su zona.`,

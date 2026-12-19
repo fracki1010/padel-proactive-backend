@@ -73,7 +73,7 @@ test('each option explains what will be built in plain sentences', () => {
   const plan = planFormats({ teams: 16, days: 5, ...base });
   const option = byId(plan, 'round_robin-8');
   assert.ok(option.explanation.some((line) => line.startsWith('8 zonas (2-2-2-2-2-2-2-2 parejas)')));
-  assert.ok(option.explanation.some((line) => line.includes('el 1° de una contra el 2° de la otra')));
+  assert.ok(option.explanation.some((line) => line.includes('juega contra el 2° de la zona opuesta')));
   assert.ok(option.explanation.some((line) => line.includes('Total: 23 partidos')));
 });
 
